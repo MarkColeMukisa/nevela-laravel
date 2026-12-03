@@ -60,6 +60,7 @@ use Nevela\Laravel\Http\FormsController;
 use Nevela\Laravel\Http\Auth\AccountController;
 use Nevela\Laravel\Http\Auth\ConfirmController;
 use Nevela\Laravel\Http\Auth\SecurityController;
+use Nevela\Laravel\Http\Auth\SignInAlertController;
 use Nevela\Laravel\Http\Auth\SignInController;
 use Nevela\Laravel\Http\Auth\SocialController;
 use Nevela\Laravel\Http\BlockedAddresses;
@@ -353,6 +354,9 @@ final class NevelaServiceProvider extends ServiceProvider
                     Route::post('email/verify', [AccountController::class, 'verifyEmail'])->name('email.verify');
                     Route::post('password/forgot', [AccountController::class, 'forgotPassword'])->name('password.forgot');
                     Route::post('password/reset', [AccountController::class, 'resetPassword'])->name('password.reset');
+                    // "That wasn't me", from the email, the bell or a push about a risky sign-in.
+                    Route::post('sign-ins/alert', [SignInAlertController::class, 'show'])->name('sign-ins.alert');
+                    Route::post('sign-ins/not-me', [SignInAlertController::class, 'notMe'])->name('sign-ins.not-me');
                 });
 
                 Route::middleware('auth:sanctum')->group(function () {

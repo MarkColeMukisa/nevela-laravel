@@ -34,6 +34,11 @@ return new class extends Migration
             $table->unsignedTinyInteger('score')->default(0);
             $table->string('level', 10);
             $table->json('reasons');
+            // A medium or high one is told to the person (mode "on"), with a "That wasn't me" link:
+            // the link's token by its hash, when they were told, and when they answered.
+            $table->string('answer_hash', 64)->nullable()->unique();
+            $table->timestamp('told_at')->nullable();
+            $table->timestamp('answered_at')->nullable();
             $table->timestamp('created_at');
             $table->index(['user_id', 'created_at']);
             $table->index('created_at');

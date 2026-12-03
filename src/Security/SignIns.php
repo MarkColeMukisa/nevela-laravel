@@ -5,8 +5,14 @@ namespace Nevela\Laravel\Security;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Nevela\Laravel\Auth\Account;
+use Nevela\Laravel\Auth\AuthMail;
+use Nevela\Laravel\Auth\Sessions;
+use Nevela\Laravel\Auth\Web;
+use Nevela\Laravel\Notices\Notice;
+use Nevela\Laravel\Notices\Notices;
 use Nevela\Laravel\Support\SchemaFacts;
 
 /**
@@ -27,7 +33,8 @@ use Nevela\Laravel\Support\SchemaFacts;
  * At most 100. Medium from 30 and high from 60 (nevela.security.suspicious). An account's first
  * sign-in has nothing to compare with, so it is never new anywhere.
  *
- * In "monitor" mode, the only one so far, scores are recorded and nobody is told or stopped.
+ * "monitor" records the scores and tells nobody. "on" tells the person of a medium or high one,
+ * by email, in the bell and by push (tell()), with a "That wasn't me" link (answer()).
  */
 final class SignIns
 {
@@ -41,11 +48,19 @@ final class SignIns
         return self::mode() !== 'off' && SchemaFacts::hasTable(self::TABLE);
     }
 
-    /** "monitor" or "off". Anything else is read as "monitor": a typo must not switch it off. */
+    /** "on", "monitor" or "off". Anything else is read as "monitor": a typo must neither switch it off nor start emailing. */
     public static function mode(): string
     {
-        return strtolower(trim((string) config('nevela.security.suspicious.mode', 'monitor'))) === 'off' ? 'off' : 'monitor';
+        $mode = strtolower(trim((string) config('nevela.security.suspicious.mode', 'monitor')));
+
+        return in_array($mode, ['on', 'off'], true) ? $mode : 'monitor';
     }
+
+    /** How long a "That wasn't me" link works. */
+    public const ANSWER_DAYS = 7;
+
+    /** The most times one person is told in an hour: someone signing in again and again mustn't flood their inbox. */
+    public const TELLS_PER_HOUR = 5;
 
     /**
      * How risky this sign-in looks, before it is let in.
@@ -103,11 +118,12 @@ final class SignIns
      *
      * @param  array{user: string, method: string, ip: string|null, network: string|null, browser: string, platform: string, country: string|null, score: int, level: string, reasons: list<string>}  $verdict
      */
-    public static function record(array $verdict, ?string $session): void
+    public static function record(array $verdict, ?string $session): string
     {
+        // Time-ordered, so the newest of one second is still the last.
+        $id = (string) Str::uuid7();
         DB::table(self::TABLE)->insert([
-            // Time-ordered, so the newest of one second is still the last.
-            'id' => (string) Str::uuid7(),
+            'id' => $id,
             'user_id' => $verdict['user'],
             'session_id' => $session,
             'method' => $verdict['method'],
@@ -121,6 +137,104 @@ final class SignIns
             'reasons' => json_encode($verdict['reasons']),
             'created_at' => now(),
         ]);
+
+        return $id;
+    }
+
+    /**
+     * Tell the person about a medium or high sign-in, in "on" mode: an email, and a notice in the
+     * bell that is a push too. Both carry a "That wasn't me" link. The email goes to the account's
+     * own address, which is what makes the link safe to act on: the bell is seen by whoever is
+     * signed in, the intruder included, so the link ends that sign-in and emails a way to choose
+     * a new password, and never hands a reset to whoever pressed it.
+     *
+     * @param  array{user: string, method: string, ip: string|null, network: string|null, browser: string, platform: string, country: string|null, score: int, level: string, reasons: list<string>}  $verdict
+     */
+    public static function tell(mixed $user, array $verdict, string $id): bool
+    {
+        if (self::mode() !== 'on' || $verdict['level'] === 'low' || ! is_string($user->email ?? null)) {
+            return false;
+        }
+        $limit = 'nevela-signin-told:'.$verdict['user'];
+        if (RateLimiter::tooManyAttempts($limit, self::TELLS_PER_HOUR)) {
+            return false;
+        }
+        RateLimiter::hit($limit, 3600);
+
+        $token = Str::random(48);
+        DB::table(self::TABLE)->where('id', $id)->update(['answer_hash' => hash('sha256', $token), 'told_at' => now()]);
+        $where = self::where($verdict);
+        $when = now()->utc()->format('j F Y, H:i').' UTC';
+        $path = '/not-me?'.http_build_query(['token' => $token]);
+
+        $lines = ["Someone signed in to your ".AuthMail::app()." account from {$verdict['browser']} on {$verdict['platform']}, {$where}, on {$when}."];
+        if (Web::exists()) {
+            $lines[] = "If that was you, there's nothing to do. If it wasn't, choose That wasn't me: that sign-in ends, and we email you a way to choose a new password.";
+            $action = ["That wasn't me", Web::urlFor(Account::staff($user), $path)];
+        } else {
+            $lines[] = "If that was you, there's nothing to do. If it wasn't, open the app's notifications and choose That wasn't me, then choose a new password.";
+            $action = null;
+        }
+        AuthMail::send($user->email, 'A new sign-in to your '.AuthMail::app().' account', $lines, $action);
+        Notices::send($user, new Notice(
+            "A new sign-in from {$verdict['browser']} on {$verdict['platform']}",
+            body: ucfirst($where).", on {$when}. If it wasn't you, choose this.",
+            url: $path,
+            tone: 'warning',
+            kind: 'account.sign-in',
+        ));
+
+        return true;
+    }
+
+    /**
+     * The sign-in a "That wasn't me" link is about, or null for a link that is wrong or too old.
+     *
+     * @return array{id: string, user: string, session: string|null, at: string, device: string, address: string|null, country: string|null, method: string, answered: bool, ended: bool}|null
+     */
+    public static function byAnswer(string $token): ?array
+    {
+        if ($token === '' || ! SchemaFacts::hasTable(self::TABLE)) {
+            return null;
+        }
+        $row = DB::table(self::TABLE)->where('answer_hash', hash('sha256', $token))
+            ->where('created_at', '>=', now()->subDays(self::ANSWER_DAYS))->first();
+        if ($row === null) {
+            return null;
+        }
+        $session = $row->session_id === null ? null : DB::table(Sessions::TABLE)->where('id', $row->session_id)->first();
+
+        return [
+            'id' => (string) $row->id,
+            'user' => (string) $row->user_id,
+            'session' => $row->session_id,
+            'at' => Carbon::parse($row->created_at)->toAtomString(),
+            'device' => $row->browser.' on '.$row->platform,
+            'address' => $row->ip_address,
+            'country' => $row->country,
+            'method' => $row->method,
+            'answered' => $row->answered_at !== null,
+            'ended' => $session === null || $session->revoked_at !== null,
+        ];
+    }
+
+    /** "That wasn't me": that sign-in ends. Returns false when it had already been answered. */
+    public static function answer(array $signIn): bool
+    {
+        $marked = DB::table(self::TABLE)->where('id', $signIn['id'])->whereNull('answered_at')->update(['answered_at' => now()]);
+        if ($signIn['session'] !== null && Sessions::ready()) {
+            Sessions::revoke((string) $signIn['session']);
+        }
+
+        return $marked > 0;
+    }
+
+    /** "from 203.0.113.7 in KE", as much of it as is known. */
+    private static function where(array $verdict): string
+    {
+        $where = $verdict['ip'] !== null ? "from {$verdict['ip']}" : 'from an address we could not see';
+
+        return $verdict['country'] !== null ? "{$where} in {$verdict['country']}" : $where;
     }
 
     public static function level(int $score): string

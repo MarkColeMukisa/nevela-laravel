@@ -224,15 +224,7 @@ final class AccountController
         $method = ! Web::exists() || ($input['method'] ?? null) === 'code' ? 'code' : 'link';
         $id = mb_strtolower(trim($input['email']));
         if (($user = Account::findByEmail($input['email'])) && ! ClosedAccounts::isClosed($user)) {
-            if ($method === 'link') {
-                $token = Challenges::start('reset-password', ['user' => (string) $user->getAuthIdentifier()], self::RESET_SECONDS);
-                $url = Web::url('/reset-password', ['token' => $token], $request);
-                AuthMail::send($user->email, 'Reset your '.AuthMail::app().' password', ['Use this link to choose a new password. It works once and expires in an hour.'], ['Choose a new password', $url], $url);
-            } elseif (Challenges::mayIssue('reset-password-code', $id)) {
-                [$code, $hash] = Challenges::code();
-                Challenges::put('reset-password-code', $id, ['user' => (string) $user->getAuthIdentifier(), 'code' => $hash], self::RESET_SECONDS);
-                AuthMail::send($user->email, 'Reset your '.AuthMail::app().' password', ["Your code to choose a new password is {$code}.", 'Enter it in the app. It works once and expires in an hour.'], null, $code);
-            }
+            self::sendReset($user, $method, $request);
         } elseif ($method === 'code' && Challenges::mayIssue('reset-password-code', $id)) {
             // No account (or a closed one): a code is waiting all the same, sent to nobody. The
             // reset that follows then answers as it would for a real account (a wrong code, then
@@ -242,6 +234,26 @@ final class AccountController
         }
 
         return response()->json(['sent' => true, 'method' => $method]);
+    }
+
+    /**
+     * Email an account a way to choose a new password: a link to the web app's page, or a 6-digit
+     * code to type into the app. Also sent after "That wasn't me" (SignInAlertController).
+     *
+     * @param  'link'|'code'  $method
+     */
+    public static function sendReset(mixed $user, string $method, Request $request): void
+    {
+        $id = mb_strtolower(trim((string) $user->email));
+        if ($method === 'link') {
+            $token = Challenges::start('reset-password', ['user' => (string) $user->getAuthIdentifier()], self::RESET_SECONDS);
+            $url = Web::url('/reset-password', ['token' => $token], $request);
+            AuthMail::send($user->email, 'Reset your '.AuthMail::app().' password', ['Use this link to choose a new password. It works once and expires in an hour.'], ['Choose a new password', $url], $url);
+        } elseif (Challenges::mayIssue('reset-password-code', $id)) {
+            [$code, $hash] = Challenges::code();
+            Challenges::put('reset-password-code', $id, ['user' => (string) $user->getAuthIdentifier(), 'code' => $hash], self::RESET_SECONDS);
+            AuthMail::send($user->email, 'Reset your '.AuthMail::app().' password', ["Your code to choose a new password is {$code}.", 'Enter it in the app. It works once and expires in an hour.'], null, $code);
+        }
     }
 
     /**

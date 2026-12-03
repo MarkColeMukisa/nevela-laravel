@@ -16,6 +16,7 @@ use Nevela\Laravel\Models\TwoFactor;
 use Nevela\Laravel\Security\SignIns;
 use Nevela\Laravel\Support\SchemaFacts;
 use RuntimeException;
+use Throwable;
 
 /**
  * The signed-in person, as the API describes them, and the tokens that are their devices.
@@ -154,11 +155,16 @@ final class Account
         return ['token' => $token->plainTextToken, 'user' => self::describe($user)];
     }
 
-    /** After a sign-in is let in: its score kept, and Laravel's Login event. */
+    /** After a sign-in is let in: its score kept, the person told of a risky one, and Laravel's Login event. */
     private static function signedIn(mixed $user, ?array $verdict, ?string $session): void
     {
         if ($verdict !== null) {
-            SignIns::record($verdict, $session);
+            $id = SignIns::record($verdict, $session);
+            try {
+                SignIns::tell($user, $verdict, $id);
+            } catch (Throwable $e) {
+                report($e); // a mail server that is down mustn't stop the person signing in
+            }
         }
         if ($user instanceof Authenticatable) {
             event(new Login('sanctum', $user, false));

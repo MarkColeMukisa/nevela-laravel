@@ -96,7 +96,9 @@ return [
         // Suspicious sign-ins (Security\SignIns): every sign-in, by every method, is scored from
         // checks (a new device, a new network, recent wrong passwords, an address trying many
         // accounts, a script rather than a browser) and kept for keep_days.
-        // mode: "monitor" records the scores and tells nobody, "off" records nothing.
+        // mode: "on" tells the person of a medium or high one, by email, in the bell and by push,
+        // with a "That wasn't me" link that ends it. "monitor" records the scores and tells
+        // nobody, "off" records nothing. New apps are made with "on".
         // medium_from and high_from: the scores (0 to 100) where a sign-in becomes each.
         'suspicious' => [
             'mode' => env('NEVELA_SUSPICIOUS_SIGN_INS', 'monitor'),
