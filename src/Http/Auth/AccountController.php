@@ -81,7 +81,7 @@ final class AccountController
             return response()->json(['verify' => true, 'user' => Account::describe($user)], 201);
         }
 
-        return response()->json(Account::signIn($user, $request), 201);
+        return response()->json(Account::signIn($user, $request, 'sign-up'), 201);
     }
 
     /** Email a code, and a link that carries it, to prove an address. */
@@ -141,7 +141,7 @@ final class AccountController
         // already signed in just gets their account back, verified.
         return $request->user('sanctum')
             ? response()->json(['user' => Account::describe($user)])
-            : SignInController::finish($user, $request, byEmail: true);
+            : SignInController::finish($user, $request, byEmail: true, method: 'verify');
     }
 
     /** PATCH auth/me: the name, and the picture (the key of an image uploaded with PUT auth/avatar). */

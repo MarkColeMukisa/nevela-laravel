@@ -210,7 +210,7 @@ final class SocialController
 
         $request->merge(['deviceName' => $pending['device'] ?? null]);
         // The same as after a password: an account with a second step still owes it.
-        $answer = SignInController::finish($user, $request);
+        $answer = SignInController::finish($user, $request, method: (string) $provider);
         $answer->setData(['next' => $next] + (array) $answer->getData(true));
 
         return $answer;

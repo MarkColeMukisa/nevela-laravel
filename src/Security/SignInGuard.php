@@ -131,6 +131,21 @@ final class SignInGuard
         }
     }
 
+    /** Wrong passwords for this account in the last hour, from anywhere (for Security\SignIns). */
+    public static function recentFailures(string $email): int
+    {
+        return RateLimiter::attempts('nevela-signin-account:'.self::hash($email));
+    }
+
+    /** How many different accounts this address got wrong in the current ten minutes (for Security\SignIns). */
+    public static function accountsTried(Request $request): int
+    {
+        $address = Addresses::of($request);
+        $window = $address === null ? null : Cache::get('nevela-signin-accounts:'.$address);
+
+        return is_array($window) && ($window['until'] ?? 0) > time() ? count($window['seen'] ?? []) : 0;
+    }
+
     /** This address and this account, or null when the web app can't say whose address it is. */
     private static function pair(Request $request, string $email): ?string
     {

@@ -2,6 +2,8 @@
 
 namespace Nevela\Laravel\Http\Auth;
 
+use Illuminate\Auth\Events\Failed;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -109,6 +111,8 @@ final class SignInController
         $right = Hash::check($input['password'], $user ? (string) $user->getAuthPassword() : self::decoy());
         if (! $user || ! $right) {
             SignInGuard::failed($request, $input['email']);
+            // Laravel's Failed event, for anything that listens: the email only, never the password.
+            event(new Failed('sanctum', $user instanceof Authenticatable ? $user : null, ['email' => $input['email']]));
 
             return $this->refuse('INVALID_EMAIL_OR_PASSWORD', "That email and password don't match.", 401);
         }
@@ -131,12 +135,12 @@ final class SignInController
      * with an authenticator app is asked for the app or a backup code, and an account
      * whose only second step is email is signed in, which is all its owner asked for.
      */
-    public static function finish(mixed $user, Request $request, bool $byEmail = false): JsonResponse
+    public static function finish(mixed $user, Request $request, bool $byEmail = false, string $method = 'password'): JsonResponse
     {
         $second = Account::twoFactor($user);
         $app = $second?->usesAuthenticator() && config('nevela.auth.two_factor.authenticator', true);
         if ($second?->enabled_at === null || ($byEmail && ! $app)) {
-            return response()->json(Account::signIn($user, $request), 201);
+            return response()->json(Account::signIn($user, $request, $method), 201);
         }
 
         $methods = array_values(array_filter([
@@ -147,7 +151,7 @@ final class SignInController
 
         return response()->json([
             'twoFactor' => true,
-            'challenge' => Challenges::start('two-factor', ['user' => (string) $user->getAuthIdentifier(), 'device' => $request->input('deviceName'), 'methods' => $methods], self::SECOND_STEP),
+            'challenge' => Challenges::start('two-factor', ['user' => (string) $user->getAuthIdentifier(), 'device' => $request->input('deviceName'), 'methods' => $methods, 'by' => $method], self::SECOND_STEP),
             'methods' => $methods,
         ]);
     }
@@ -216,7 +220,8 @@ final class SignInController
         Challenges::forget('two-factor', $input['challenge']);
         $request->merge(['deviceName' => $pending['device'] ?? null]);
 
-        return response()->json(Account::signIn($user, $request), 201);
+        // Scored as the first step it followed: the password, the provider.
+        return response()->json(Account::signIn($user, $request, (string) ($pending['by'] ?? 'password')), 201);
     }
 
     /**
@@ -275,7 +280,7 @@ final class SignInController
             $user->forceFill(['email_verified_at' => now()])->save();
         }
 
-        return self::finish($user, $request, byEmail: ! $handed);
+        return self::finish($user, $request, byEmail: ! $handed, method: 'link');
     }
 
     /** POST auth/email-code: email a six-digit sign-in code. */
@@ -317,7 +322,7 @@ final class SignInController
             $user->forceFill(['email_verified_at' => now()])->save();
         }
 
-        return self::finish($user, $request, byEmail: true);
+        return self::finish($user, $request, byEmail: true, method: 'code');
     }
 
     /** POST auth/passkey/options: what the browser needs to ask the device for a passkey. */
@@ -343,6 +348,6 @@ final class SignInController
             return $this->refuse('PASSKEY_FAILED', "This passkey's account no longer exists.", 401);
         }
 
-        return response()->json(Account::signIn($user, $request), 201);
+        return response()->json(Account::signIn($user, $request, 'passkey'), 201);
     }
 }

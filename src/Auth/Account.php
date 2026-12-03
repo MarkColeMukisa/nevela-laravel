@@ -2,6 +2,8 @@
 
 namespace Nevela\Laravel\Auth;
 
+use Illuminate\Auth\Events\Login;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -11,6 +13,7 @@ use Nevela\Laravel\Access\ClosedAccounts;
 use Nevela\Laravel\Access\Permissions;
 use Nevela\Laravel\Media\Uploads;
 use Nevela\Laravel\Models\TwoFactor;
+use Nevela\Laravel\Security\SignIns;
 use Nevela\Laravel\Support\SchemaFacts;
 use RuntimeException;
 
@@ -116,9 +119,13 @@ final class Account
      * Sign someone in on this device: a session (see Sessions), with a short access token
      * and a refresh token. Before the app has run its migration, a plain Sanctum token.
      *
+     * `$method` is how they proved who they are: password, code, link, passkey, google, github,
+     * sign-up or verify. Every sign-in is scored (Security\SignIns) before its session starts,
+     * and Laravel's Login event fires, for anything in the app that listens for it.
+     *
      * @return array{token: string, expiresAt?: string, refreshToken?: string, refreshExpiresAt?: string|null, user: array<string, mixed>}
      */
-    public static function signIn(mixed $user, Request $request): array
+    public static function signIn(mixed $user, Request $request, string $method = 'password'): array
     {
         // Every way of signing in ends here, so this is the one place a closed or
         // switched-off account is turned away, whichever way it came.
@@ -132,16 +139,30 @@ final class Account
             throw new RuntimeException('Add Laravel\Sanctum\HasApiTokens to '.self::model().' to issue Nevela tokens.');
         }
         $name = (string) ($request->input('deviceName') ?: config('nevela.auth.token_name', 'nevela-web'));
+        $verdict = SignIns::ready() ? SignIns::assess($user, $request, $method) : null;
         if (Sessions::ready()) {
             $signedIn = Sessions::start($user, $request, $name);
+            self::signedIn($user, $verdict, $signedIn['session']);
             unset($signedIn['session']);
 
             return [...$signedIn, 'user' => self::describe($user)];
         }
         $token = $user->createToken(mb_substr($name, 0, 255));
         self::remember($token->accessToken->getKey(), $request);
+        self::signedIn($user, $verdict, null);
 
         return ['token' => $token->plainTextToken, 'user' => self::describe($user)];
+    }
+
+    /** After a sign-in is let in: its score kept, and Laravel's Login event. */
+    private static function signedIn(mixed $user, ?array $verdict, ?string $session): void
+    {
+        if ($verdict !== null) {
+            SignIns::record($verdict, $session);
+        }
+        if ($user instanceof Authenticatable) {
+            event(new Login('sanctum', $user, false));
+        }
     }
 
     /**

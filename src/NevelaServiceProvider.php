@@ -79,6 +79,7 @@ use Nevela\Laravel\Notices\Notice;
 use Nevela\Laravel\Notices\Notices;
 use Nevela\Laravel\Security\Addresses;
 use Nevela\Laravel\Security\SecurityLog;
+use Nevela\Laravel\Security\SignIns;
 use Nevela\Laravel\Support\Fixed;
 use Nevela\Laravel\Support\PublishedConfig;
 use Nevela\Laravel\Support\SchemaFacts;
@@ -133,7 +134,7 @@ final class NevelaServiceProvider extends ServiceProvider
                 // Sign-ins that have ended, and access tokens long expired.
                 $schedule->command(PruneSessionsCommand::class)->dailyAt('03:50')->withoutOverlapping();
                 // Blocks that have ended (Security\Addresses), and the security log past its days.
-                $schedule->call(fn () => Addresses::prune() + SecurityLog::prune())->dailyAt('03:52')->name('nevela:blocked-addresses:prune');
+                $schedule->call(fn () => Addresses::prune() + SecurityLog::prune() + SignIns::prune())->dailyAt('03:52')->name('nevela:blocked-addresses:prune');
                 // A sign of life, so `nevela deploy:check` can tell the scheduler is running.
                 $schedule->call(fn () => Cache::forever(DeployCheckCommand::HEARTBEAT, time()))->everyFiveMinutes()->name('nevela:heartbeat');
                 // The bell's notices, once kept long enough, and whether a newer Nevela is out.

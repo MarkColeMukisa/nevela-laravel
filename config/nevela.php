@@ -93,6 +93,17 @@ return [
             'account_captcha_after' => 20,
             'stuffing_after' => 10,
         ],
+        // Suspicious sign-ins (Security\SignIns): every sign-in, by every method, is scored from
+        // checks (a new device, a new network, recent wrong passwords, an address trying many
+        // accounts, a script rather than a browser) and kept for keep_days.
+        // mode: "monitor" records the scores and tells nobody, "off" records nothing.
+        // medium_from and high_from: the scores (0 to 100) where a sign-in becomes each.
+        'suspicious' => [
+            'mode' => env('NEVELA_SUSPICIOUS_SIGN_INS', 'monitor'),
+            'keep_days' => env('NEVELA_SIGN_INS_KEEP_DAYS', 180),
+            'medium_from' => 30,
+            'high_from' => 60,
+        ],
     ],
 
     /* URL prefix and middleware for generated resource routes (routes/nevela.php). */
