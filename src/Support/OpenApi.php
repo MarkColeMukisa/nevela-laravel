@@ -844,7 +844,7 @@ final class OpenApi
             'tags' => ['Signing in'],
             'operationId' => 'signIn',
             'summary' => 'Sign in with an email and password',
-            'description' => 'Answers a token to send as "Authorization: Bearer <token>", and a refresh token for a new one when it runs out (POST /auth/refresh). With a second step set up, answers "twoFactor": true and a challenge instead. Slowed down after a few attempts (429).',
+            'description' => 'Answers a token to send as "Authorization: Bearer <token>", and a refresh token for a new one when it runs out (POST /auth/refresh). With a second step set up, answers "twoFactor": true and a challenge instead; so does a sign-in that looks high-risk, with "reason": "risk" and a code already emailed ("sent"). Slowed down after a few attempts (429).',
             'security' => [],
             'requestBody' => self::body([
                 'type' => 'object',
@@ -852,7 +852,7 @@ final class OpenApi
                 'required' => ['email', 'password'],
             ]),
             'responses' => [
-                '200' => self::json('A second step is needed.', ['type' => 'object', 'properties' => ['twoFactor' => ['type' => 'boolean'], 'challenge' => ['type' => 'string'], 'methods' => ['type' => 'array', 'items' => ['type' => 'string']]]]),
+                '200' => self::json('A second step is needed.', ['type' => 'object', 'properties' => ['twoFactor' => ['type' => 'boolean'], 'challenge' => ['type' => 'string'], 'methods' => ['type' => 'array', 'items' => ['type' => 'string']], 'reason' => ['type' => 'string', 'enum' => ['risk']], 'sent' => ['type' => 'boolean']]]),
                 '201' => self::json('Signed in.', self::ref('NevelaToken')),
                 '401' => self::json('The email and password don\'t match.', self::ref('NevelaError')),
                 '403' => self::json('The email isn\'t verified yet.', self::ref('NevelaError')),

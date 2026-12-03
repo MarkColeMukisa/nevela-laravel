@@ -111,9 +111,11 @@ final class SecurityCommand extends Command
 
             return self::SUCCESS;
         }
-        $this->table(['When', 'Who', 'How', 'Device', 'Address', 'Country', 'Score', 'Why'], array_map(fn ($r) => [
+        // Asked: stopped for an emailed code (high, mode "on"). "not given" is one still waiting, or that never came.
+        $this->table(['When', 'Who', 'How', 'Device', 'Address', 'Country', 'Score', 'Why', 'Code'], array_map(fn ($r) => [
             $r['at'], $r['email'] ?? '(deleted)', $r['method'], $r['device'], $r['address'] ?? '', $r['country'] ?? '',
             $r['score'].' '.$r['level'], implode(', ', $r['reasons']),
+            match ($r['step']) { 'asked' => 'not given', 'passed' => 'given', default => '' },
         ], $rows));
 
         return self::SUCCESS;

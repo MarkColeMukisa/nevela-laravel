@@ -17,7 +17,9 @@ use Nevela\Laravel\Auth\Social;
 use Nevela\Laravel\Auth\Web;
 use Nevela\Laravel\Models\TwoFactor;
 use Nevela\Laravel\Security\SignInGuard;
+use Nevela\Laravel\Security\SignIns;
 use RuntimeException;
+use Throwable;
 
 /**
  * Getting signed in: with a password (and a second step when one is set up), a passkey,
@@ -134,13 +136,16 @@ final class SignInController
      * twice, and someone who had only got into the mailbox would be let in. So an account
      * with an authenticator app is asked for the app or a backup code, and an account
      * whose only second step is email is signed in, which is all its owner asked for.
+     *
+     * Without a second step of its own, a sign-in that looks high-risk is asked for a code
+     * emailed to the account (enter()).
      */
     public static function finish(mixed $user, Request $request, bool $byEmail = false, string $method = 'password'): JsonResponse
     {
         $second = Account::twoFactor($user);
         $app = $second?->usesAuthenticator() && config('nevela.auth.two_factor.authenticator', true);
         if ($second?->enabled_at === null || ($byEmail && ! $app)) {
-            return response()->json(Account::signIn($user, $request, $method), 201);
+            return self::enter($user, $request, $method, $byEmail);
         }
 
         $methods = array_values(array_filter([
@@ -156,6 +161,59 @@ final class SignInController
         ]);
     }
 
+    /**
+     * Let the person in, unless the sign-in looks high-risk (Security\SignIns, mode "on"): then
+     * a code goes to the account's email and the answer is the same challenge as a second step,
+     * with "reason": "risk", so the web and the phone ask for it on the screen they already have.
+     * It is kept as "asked" until the code comes.
+     */
+    private static function enter(mixed $user, Request $request, string $method, bool $byEmail = false): JsonResponse
+    {
+        Account::admit($user);
+        $verdict = SignIns::ready() ? SignIns::assess($user, $request, $method) : null;
+        if ($verdict === null || ! is_string($user->email ?? null) || ! SignIns::asksForCode($verdict, $byEmail)) {
+            return response()->json(Account::signIn($user, $request, $method, $verdict), 201);
+        }
+
+        $id = SignIns::record($verdict, null, 'asked');
+        $seen = ['browser' => $verdict['browser'], 'platform' => $verdict['platform'], 'ip' => $verdict['ip'], 'country' => $verdict['country']];
+        $challenge = Challenges::start('two-factor', [
+            'user' => (string) $user->getAuthIdentifier(),
+            'device' => $request->input('deviceName'),
+            'methods' => ['email'],
+            'by' => $method,
+            'risk' => $id,
+            'seen' => $seen,
+        ], self::SECOND_STEP);
+
+        return response()->json([
+            'twoFactor' => true,
+            'challenge' => $challenge,
+            'methods' => ['email'],
+            'reason' => 'risk',
+            'sent' => self::sendRiskCode($user, $challenge, $method, $seen),
+        ]);
+    }
+
+    /** The code for a high-risk sign-in, within the same limit as any second step's codes. */
+    private static function sendRiskCode(mixed $user, string $challenge, string $method, array $seen): bool
+    {
+        if (! Challenges::mayIssue('two-factor', (string) $user->getAuthIdentifier())) {
+            return false;
+        }
+        [$code, $hash] = Challenges::code();
+        Challenges::update('two-factor', $challenge, ['code' => $hash]);
+        try {
+            SignIns::sendCode($user, $code, $method, $seen);
+        } catch (Throwable $e) {
+            report($e);
+
+            return false;
+        }
+
+        return true;
+    }
+
     /** A password hash that matches nothing, made once per process with the app's own hashing settings. */
     private static function decoy(): string
     {
@@ -167,12 +225,20 @@ final class SignInController
     /** POST auth/two-factor/send: email a code for a sign-in that is waiting for its second step. */
     public function sendSecondStep(Request $request): JsonResponse
     {
-        $this->enabled('two_factor.email');
         $challenge = (string) $request->input('challenge');
         $pending = Challenges::get('two-factor', $challenge);
+        // A high-risk sign-in's code is asked for whether or not two-factor by email is offered.
+        if (! isset($pending['risk'])) {
+            $this->enabled('two_factor.email');
+        }
         $user = $pending ? Account::model()::query()->find($pending['user']) : null;
         if (! $user) {
             return $this->refuse('SESSION_EXPIRED', 'That sign-in has expired. Start again.', 401);
+        }
+        if (isset($pending['risk'])) {
+            return self::sendRiskCode($user, $challenge, (string) ($pending['by'] ?? 'password'), (array) ($pending['seen'] ?? []) + ['browser' => 'a browser', 'platform' => 'a device', 'ip' => null, 'country' => null])
+                ? response()->json(['sent' => true])
+                : $this->refuse('TOO_MANY_ATTEMPTS', 'Too many codes were asked for. Try again in an hour.', 429);
         }
         if (! in_array('email', $pending['methods'] ?? [], true)) {
             return $this->refuse('METHOD_NOT_ALLOWED', "An emailed code can't be the second step for this sign-in. Use your authenticator app or a backup code.", 422);
@@ -199,7 +265,9 @@ final class SignInController
         $pending = Challenges::get('two-factor', $input['challenge']);
         $user = $pending ? Account::model()::query()->find($pending['user']) : null;
         $second = $user ? Account::twoFactor($user) : null;
-        if (! $user || $second?->enabled_at === null) {
+        // A high-risk sign-in's code (enter()) needs no second step set up.
+        $risk = isset($pending['risk']) ? (string) $pending['risk'] : null;
+        if (! $user || ($risk === null && $second?->enabled_at === null)) {
             return $this->refuse('SESSION_EXPIRED', 'That sign-in has expired. Start again.', 401);
         }
 
@@ -207,9 +275,9 @@ final class SignInController
             return $this->refuse('METHOD_NOT_ALLOWED', "That isn't a way to finish this sign-in. Use your authenticator app or a backup code.", 422);
         }
         $right = match ($input['method']) {
-            'totp' => $second->usesAuthenticator() && $second->spendCode($input['code']),
+            'totp' => $second?->usesAuthenticator() && $second->spendCode($input['code']),
             'email' => isset($pending['code']) && hash_equals($pending['code'], Challenges::hash($input['code'])),
-            'backup' => self::spendBackupCode($second, $input['code']),
+            'backup' => $second !== null && self::spendBackupCode($second, $input['code']),
         };
         if (! $right) {
             return Challenges::miss('two-factor', $input['challenge'])
@@ -220,8 +288,9 @@ final class SignInController
         Challenges::forget('two-factor', $input['challenge']);
         $request->merge(['deviceName' => $pending['device'] ?? null]);
 
-        // Scored as the first step it followed: the password, the provider.
-        return response()->json(Account::signIn($user, $request, (string) ($pending['by'] ?? 'password')), 201);
+        // Scored as the first step it followed: the password, the provider. One that was asked
+        // for a code because it looked risky is let in as the sign-in that was kept then.
+        return response()->json(Account::signIn($user, $request, (string) ($pending['by'] ?? 'password'), stepped: $risk), 201);
     }
 
     /**
@@ -348,6 +417,6 @@ final class SignInController
             return $this->refuse('PASSKEY_FAILED', "This passkey's account no longer exists.", 401);
         }
 
-        return response()->json(Account::signIn($user, $request, 'passkey'), 201);
+        return self::enter($user, $request, 'passkey');
     }
 }

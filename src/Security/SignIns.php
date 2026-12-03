@@ -34,7 +34,10 @@ use Nevela\Laravel\Support\SchemaFacts;
  * sign-in has nothing to compare with, so it is never new anywhere.
  *
  * "monitor" records the scores and tells nobody. "on" tells the person of a medium or high one,
- * by email, in the bell and by push (tell()), with a "That wasn't me" link (answer()).
+ * by email, in the bell and by push (tell()), with a "That wasn't me" link (answer()), and asks a
+ * high one for a code emailed to the account before it is let in (asksForCode()), whether or not
+ * the account has two-factor on. A sign-in that began with an emailed code or link has already
+ * shown it can read that mailbox, so it isn't asked again.
  */
 final class SignIns
 {
@@ -75,7 +78,9 @@ final class SignIns
         $userId = (string) $user->getAuthIdentifier();
         $reasons = [];
 
-        $before = DB::table(self::TABLE)->where('user_id', $userId);
+        // A sign-in that was asked for a code and never gave it doesn't make its device known.
+        $before = DB::table(self::TABLE)->where('user_id', $userId)
+            ->when(SchemaFacts::hasColumn(self::TABLE, 'step'), fn ($query) => $query->where(fn ($query) => $query->whereNull('step')->orWhere('step', 'passed')));
         if ((clone $before)->exists()) {
             if (! (clone $before)->where('browser', $browser)->where('platform', $platform)->exists()) {
                 $reasons['new-device'] = 25;
@@ -118,7 +123,7 @@ final class SignIns
      *
      * @param  array{user: string, method: string, ip: string|null, network: string|null, browser: string, platform: string, country: string|null, score: int, level: string, reasons: list<string>}  $verdict
      */
-    public static function record(array $verdict, ?string $session): string
+    public static function record(array $verdict, ?string $session, ?string $step = null): string
     {
         // Time-ordered, so the newest of one second is still the last.
         $id = (string) Str::uuid7();
@@ -136,9 +141,54 @@ final class SignIns
             'level' => $verdict['level'],
             'reasons' => json_encode($verdict['reasons']),
             'created_at' => now(),
+            ...($step !== null && SchemaFacts::hasColumn(self::TABLE, 'step') ? ['step' => $step] : []),
         ]);
 
         return $id;
+    }
+
+    /**
+     * Whether this sign-in must give a code emailed to the account before it is let in: a high
+     * one, in "on" mode, that didn't itself begin with the mailbox (`$byEmail`).
+     */
+    public static function asksForCode(array $verdict, bool $byEmail): bool
+    {
+        return ! $byEmail && self::mode() === 'on' && $verdict['level'] === 'high';
+    }
+
+    /** A sign-in that was asked for a code gave it: it is let in, with its session. */
+    public static function passed(string $id, ?string $session): void
+    {
+        DB::table(self::TABLE)->where('id', $id)->update([
+            'session_id' => $session,
+            ...(SchemaFacts::hasColumn(self::TABLE, 'step') ? ['step' => 'passed'] : []),
+        ]);
+    }
+
+    /**
+     * Email the code a high-risk sign-in is asked for. The email is also the warning: whoever
+     * got this far knows the password, or holds the Google or GitHub account, or the passkey.
+     *
+     * @param  array{browser: string, platform: string, ip: string|null, country: string|null}  $seen
+     */
+    public static function sendCode(mixed $user, string $code, string $method, array $seen): void
+    {
+        $with = match ($method) {
+            'password' => ' with your password',
+            'passkey' => ' with a passkey',
+            'google' => ' with your Google account',
+            'github' => ' with your GitHub account',
+            default => '',
+        };
+        $lines = [
+            'Someone is signing in to your '.AuthMail::app()." account{$with}, using {$seen['browser']} on {$seen['platform']}, ".self::where($seen).". It doesn't look like your usual sign-in, so we're asking for a code first.",
+            "If it's you, your code is {$code}. It expires in 10 minutes.",
+            $method === 'password'
+                ? "If it isn't you, don't share this code with anyone, and choose a new password: whoever is signing in knows yours."
+                : "If it isn't you, don't share this code with anyone.",
+        ];
+        $action = $method === 'password' && Web::exists() ? ['Choose a new password', Web::urlFor(Account::staff($user), '/forgot-password')] : null;
+        AuthMail::send($user->email, 'Is this you signing in to '.AuthMail::app().'?', $lines, $action, $code);
     }
 
     /**
@@ -230,7 +280,7 @@ final class SignIns
     }
 
     /** "from 203.0.113.7 in KE", as much of it as is known. */
-    private static function where(array $verdict): string
+    public static function where(array $verdict): string
     {
         $where = $verdict['ip'] !== null ? "from {$verdict['ip']}" : 'from an address we could not see';
 
@@ -282,6 +332,7 @@ final class SignIns
                 'score' => (int) $row->score,
                 'level' => $row->level,
                 'reasons' => json_decode((string) $row->reasons, true) ?: [],
+                'step' => $row->step ?? null,
             ])->all();
     }
 

@@ -124,41 +124,60 @@ final class Account
      * sign-up or verify. Every sign-in is scored (Security\SignIns) before its session starts,
      * and Laravel's Login event fires, for anything in the app that listens for it.
      *
+     * `$verdict` is its score when the caller has already worked it out. `$stepped` is the
+     * kept sign-in that was asked for an emailed code and has just given it: it is let in as
+     * that one, and not told about again.
+     *
      * @return array{token: string, expiresAt?: string, refreshToken?: string, refreshExpiresAt?: string|null, user: array<string, mixed>}
      */
-    public static function signIn(mixed $user, Request $request, string $method = 'password'): array
+    public static function signIn(mixed $user, Request $request, string $method = 'password', ?array $verdict = null, ?string $stepped = null): array
     {
-        // Every way of signing in ends here, so this is the one place a closed or
-        // switched-off account is turned away, whichever way it came.
-        if (ClosedAccounts::isClosed($user)) {
-            throw new HttpResponseException(response()->json(['error' => 'This account was closed. Ask an administrator to restore it.', 'code' => 'ACCOUNT_CLOSED'], 403));
-        }
-        if (! Access::active($user)) {
-            throw new HttpResponseException(response()->json(['error' => 'This account has been switched off. Ask an administrator.', 'code' => 'ACCOUNT_DISABLED'], 403));
-        }
+        self::admit($user);
         if (! method_exists($user, 'createToken')) {
             throw new RuntimeException('Add Laravel\Sanctum\HasApiTokens to '.self::model().' to issue Nevela tokens.');
         }
         $name = (string) ($request->input('deviceName') ?: config('nevela.auth.token_name', 'nevela-web'));
-        $verdict = SignIns::ready() ? SignIns::assess($user, $request, $method) : null;
+        if ($stepped === null) {
+            $verdict ??= SignIns::ready() ? SignIns::assess($user, $request, $method) : null;
+        }
         if (Sessions::ready()) {
             $signedIn = Sessions::start($user, $request, $name);
-            self::signedIn($user, $verdict, $signedIn['session']);
+            self::signedIn($user, $verdict, $signedIn['session'], $stepped);
             unset($signedIn['session']);
 
             return [...$signedIn, 'user' => self::describe($user)];
         }
         $token = $user->createToken(mb_substr($name, 0, 255));
         self::remember($token->accessToken->getKey(), $request);
-        self::signedIn($user, $verdict, null);
+        self::signedIn($user, $verdict, null, $stepped);
 
         return ['token' => $token->plainTextToken, 'user' => self::describe($user)];
     }
 
-    /** After a sign-in is let in: its score kept, the person told of a risky one, and Laravel's Login event. */
-    private static function signedIn(mixed $user, ?array $verdict, ?string $session): void
+    /**
+     * Turn away a closed or switched-off account. Every way of signing in comes through here
+     * before anything else is said, so it is the one place, whichever way it came.
+     */
+    public static function admit(mixed $user): void
     {
-        if ($verdict !== null) {
+        if (ClosedAccounts::isClosed($user)) {
+            throw new HttpResponseException(response()->json(['error' => 'This account was closed. Ask an administrator to restore it.', 'code' => 'ACCOUNT_CLOSED'], 403));
+        }
+        if (! Access::active($user)) {
+            throw new HttpResponseException(response()->json(['error' => 'This account has been switched off. Ask an administrator.', 'code' => 'ACCOUNT_DISABLED'], 403));
+        }
+    }
+
+    /**
+     * After a sign-in is let in: its score kept, the person told of a risky one, and Laravel's
+     * Login event. One that gave an emailed code was kept when it was asked, and whoever has
+     * the mailbox let it in, so there is nothing to tell.
+     */
+    private static function signedIn(mixed $user, ?array $verdict, ?string $session, ?string $stepped = null): void
+    {
+        if ($stepped !== null) {
+            SignIns::passed($stepped, $session);
+        } elseif ($verdict !== null) {
             $id = SignIns::record($verdict, $session);
             try {
                 SignIns::tell($user, $verdict, $id);
