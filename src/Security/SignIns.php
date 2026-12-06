@@ -7,6 +7,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use Nevela\Laravel\Access\Access;
 use Nevela\Laravel\Auth\Account;
 use Nevela\Laravel\Auth\AuthMail;
 use Nevela\Laravel\Auth\Sessions;
@@ -30,8 +31,9 @@ use Nevela\Laravel\Support\SchemaFacts;
  * | this address got 3 or more different accounts wrong in 10 minutes | 30 |
  * | a script or a headless browser rather than a person's browser or the phone app | 40 |
  *
- * At most 100. Medium from 30 and high from 60 (nevela.security.suspicious). An account's first
- * sign-in has nothing to compare with, so it is never new anywhere.
+ * At most 100. Medium from 30 and high from 60 (nevela.security.suspicious), lower for an account
+ * holding a role in `roles` (administrators, by default). An account's first sign-in has nothing
+ * to compare with, so it is never new anywhere. An app adds checks of its own with check().
  *
  * "monitor" records the scores and tells nobody. "on" tells the person of a medium or high one,
  * by email, in the bell and by push (tell()), with a "That wasn't me" link (answer()), and asks a
@@ -42,6 +44,25 @@ use Nevela\Laravel\Support\SchemaFacts;
 final class SignIns
 {
     public const TABLE = 'nevela_sign_ins';
+
+    /** Where the app's own checks are kept: in the container, so each app (and each test) has its own. */
+    private const CHECKS = 'nevela.sign-in-checks';
+
+    /**
+     * A check of the app's own, scored with the built-in ones. It is given the account, the
+     * request and the method, and answers how much to add (0 for nothing). Its name is what
+     * `php nevela security sign-ins` lists as the reason. In a service provider's boot():
+     *
+     *     SignIns::check('outside-hours', fn ($user, $request) => now()->hour < 6 ? 20 : 0);
+     *
+     * One that throws adds nothing: a bug in a check mustn't stop people signing in.
+     */
+    public static function check(string $name, \Closure $check): void
+    {
+        $checks = app()->bound(self::CHECKS) ? app(self::CHECKS) : [];
+        $checks[mb_substr($name, 0, 40)] = $check;
+        app()->instance(self::CHECKS, $checks);
+    }
 
     /** Clients that are scripts, not people: headless browsers, HTTP libraries, command-line tools. */
     private const AUTOMATED = '/HeadlessChrome|PhantomJS|Puppeteer|Playwright|Selenium|WebDriver|python-requests|python-urllib|aiohttp|httpx|Scrapy|curl\/|Wget\/|Go-http-client|libwww-perl|Java\/|okhttp\/[0-2]\.|node-fetch|axios\//i';
@@ -101,6 +122,17 @@ final class SignIns
         if (self::automated($agent)) {
             $reasons['automated'] = 40;
         }
+        foreach (app()->bound(self::CHECKS) ? app(self::CHECKS) : [] as $name => $check) {
+            try {
+                $points = (int) $check($user, $request, $method);
+            } catch (\Throwable $e) {
+                report($e);
+                $points = 0;
+            }
+            if ($points > 0) {
+                $reasons[$name] = min(100, $points);
+            }
+        }
 
         $score = min(100, array_sum($reasons));
 
@@ -113,7 +145,7 @@ final class SignIns
             'platform' => $platform,
             'country' => self::country($request),
             'score' => $score,
-            'level' => self::level($score),
+            'level' => self::level($score, $user),
             'reasons' => array_keys($reasons),
         ];
     }
@@ -287,16 +319,40 @@ final class SignIns
         return $verdict['country'] !== null ? "{$where} in {$verdict['country']}" : $where;
     }
 
-    public static function level(int $score): string
+    /** Low, medium or high, by the account's roles when it is given. */
+    public static function level(int $score, mixed $user = null): string
     {
-        $high = (int) config('nevela.security.suspicious.high_from', 60);
-        $medium = (int) config('nevela.security.suspicious.medium_from', 30);
+        [$medium, $high] = self::thresholds($user);
 
         return match (true) {
             $score >= $high => 'high',
             $score >= $medium => 'medium',
             default => 'low',
         };
+    }
+
+    /**
+     * Where medium and high start for this account: the defaults, or the strictest of its roles'.
+     *
+     * @return array{0: int, 1: int}
+     */
+    public static function thresholds(mixed $user = null): array
+    {
+        $medium = (int) config('nevela.security.suspicious.medium_from', 30);
+        $high = (int) config('nevela.security.suspicious.high_from', 60);
+        $byRole = config('nevela.security.suspicious.roles', []);
+        if ($user === null || ! is_array($byRole) || $byRole === [] || ! Access::ready()) {
+            return [$medium, $high];
+        }
+        $held = Access::rolesOf($user)->pluck('name')->map(fn ($name) => strtoupper((string) $name))->all();
+        foreach ($byRole as $role => $levels) {
+            if (is_array($levels) && in_array(strtoupper((string) $role), $held, true)) {
+                $medium = min($medium, (int) ($levels['medium_from'] ?? $medium));
+                $high = min($high, (int) ($levels['high_from'] ?? $high));
+            }
+        }
+
+        return [$medium, $high];
     }
 
     /**

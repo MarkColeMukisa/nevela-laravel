@@ -101,11 +101,23 @@ return [
         // account before letting it in. "monitor" records the scores and tells and stops nobody,
         // "off" records nothing. New apps are made with "on".
         // medium_from and high_from: the scores (0 to 100) where a sign-in becomes each.
+        // roles: stricter ones for accounts holding a role, by its name. An account with several
+        // gets the strictest. Administrators by default: a new device on a new network (45) is
+        // high for one, so it is asked for a code (mode "on").
         'suspicious' => [
             'mode' => env('NEVELA_SUSPICIOUS_SIGN_INS', 'monitor'),
             'keep_days' => env('NEVELA_SIGN_INS_KEEP_DAYS', 180),
             'medium_from' => 30,
             'high_from' => 60,
+            'roles' => [
+                'ADMIN' => ['medium_from' => 20, 'high_from' => 40],
+            ],
+        ],
+        // Wrong sign-in codes (Security\CodeGuard): past daily_limit in a day for one account,
+        // from anywhere, its codes stop for the day and the owner is told. A new password lets
+        // them work again. 0 switches it off.
+        'codes' => [
+            'daily_limit' => env('NEVELA_WRONG_CODES_PER_DAY', 20),
         ],
     ],
 

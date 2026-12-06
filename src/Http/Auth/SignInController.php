@@ -16,6 +16,7 @@ use Nevela\Laravel\Auth\Passkeys;
 use Nevela\Laravel\Auth\Social;
 use Nevela\Laravel\Auth\Web;
 use Nevela\Laravel\Models\TwoFactor;
+use Nevela\Laravel\Security\CodeGuard;
 use Nevela\Laravel\Security\SignInGuard;
 use Nevela\Laravel\Security\SignIns;
 use RuntimeException;
@@ -198,7 +199,7 @@ final class SignInController
     /** The code for a high-risk sign-in, within the same limit as any second step's codes. */
     private static function sendRiskCode(mixed $user, string $challenge, string $method, array $seen): bool
     {
-        if (! Challenges::mayIssue('two-factor', (string) $user->getAuthIdentifier())) {
+        if (CodeGuard::stopped($user) !== null || ! Challenges::mayIssue('two-factor', (string) $user->getAuthIdentifier())) {
             return false;
         }
         [$code, $hash] = Challenges::code();
@@ -234,6 +235,9 @@ final class SignInController
         $user = $pending ? Account::model()::query()->find($pending['user']) : null;
         if (! $user) {
             return $this->refuse('SESSION_EXPIRED', 'That sign-in has expired. Start again.', 401);
+        }
+        if (($wait = CodeGuard::stopped($user)) !== null) {
+            return CodeGuard::refusal($wait);
         }
         if (isset($pending['risk'])) {
             return self::sendRiskCode($user, $challenge, (string) ($pending['by'] ?? 'password'), (array) ($pending['seen'] ?? []) + ['browser' => 'a browser', 'platform' => 'a device', 'ip' => null, 'country' => null])
@@ -274,12 +278,18 @@ final class SignInController
         if (! in_array($input['method'], $pending['methods'] ?? [], true)) {
             return $this->refuse('METHOD_NOT_ALLOWED', "That isn't a way to finish this sign-in. Use your authenticator app or a backup code.", 422);
         }
+        // Too many wrong codes for this account today: not even a right one is let through.
+        if (($wait = CodeGuard::stopped($user)) !== null) {
+            return CodeGuard::refusal($wait);
+        }
         $right = match ($input['method']) {
             'totp' => $second?->usesAuthenticator() && $second->spendCode($input['code']),
             'email' => isset($pending['code']) && hash_equals($pending['code'], Challenges::hash($input['code'])),
             'backup' => $second !== null && self::spendBackupCode($second, $input['code']),
         };
         if (! $right) {
+            CodeGuard::missed($user);
+
             return Challenges::miss('two-factor', $input['challenge'])
                 ? $this->refuse('INVALID_TWO_FACTOR_CODE', "That code isn't right. Check it and try again.", 401)
                 : $this->refuse('TOO_MANY_ATTEMPTS', 'Too many attempts. Sign in again.', 429);
@@ -358,7 +368,8 @@ final class SignInController
         $this->enabled('email_code');
         $input = $request->validate(['email' => ['required', 'email']]);
 
-        if (($user = Account::findByEmail($input['email'])) && ! ClosedAccounts::isClosed($user) && Challenges::mayIssue('email-code', mb_strtolower($user->email))) {
+        // Not while codes are stopped for the account; answered the same, as for no account.
+        if (($user = Account::findByEmail($input['email'])) && ! ClosedAccounts::isClosed($user) && CodeGuard::stopped($user) === null && Challenges::mayIssue('email-code', mb_strtolower($user->email))) {
             [$code, $hash] = Challenges::code();
             Challenges::put('email-code', mb_strtolower($user->email), ['user' => (string) $user->getAuthIdentifier(), 'code' => $hash], self::EMAILED);
             AuthMail::send($user->email, 'Your '.AuthMail::app().' sign-in code', ["Your sign-in code is {$code}.", 'It expires in 5 minutes.'], null, $code);
@@ -377,13 +388,18 @@ final class SignInController
         if ($pending === null) {
             return $this->refuse('OTP_EXPIRED', 'That code has expired. Ask for a new one.', 401);
         }
+        $user = Account::model()::query()->find($pending['user']);
+        if (($wait = CodeGuard::stopped($user)) !== null) {
+            return CodeGuard::refusal($wait);
+        }
         if (! hash_equals($pending['code'], Challenges::hash($input['code']))) {
+            CodeGuard::missed($user);
+
             return Challenges::miss('email-code', $id)
                 ? $this->refuse('INVALID_OTP', "That code isn't right. Check it and try again.", 401)
                 : $this->refuse('TOO_MANY_ATTEMPTS', 'Too many attempts. Ask for a new code.', 429);
         }
         Challenges::forget('email-code', $id);
-        $user = Account::model()::query()->find($pending['user']);
         if (! $user) {
             return $this->refuse('OTP_EXPIRED', 'That code has expired. Ask for a new one.', 401);
         }

@@ -11,6 +11,7 @@ use Nevela\Laravel\Access\Access;
 use Nevela\Laravel\Access\ClosedAccounts;
 use Nevela\Laravel\Access\Permissions;
 use Nevela\Laravel\Auth\Account;
+use Nevela\Laravel\Security\CodeGuard;
 use Nevela\Laravel\Security\SignInGuard;
 use Nevela\Laravel\Auth\AuthMail;
 use Nevela\Laravel\Auth\Challenges;
@@ -298,6 +299,8 @@ final class AccountController
         Account::revokeTokens($user);
         // Locked out by wrong passwords from here? Not any more: the reset proved it's them.
         SignInGuard::reset($request, (string) $user->email);
+        // And codes stopped for too many wrong ones work again (Security\CodeGuard).
+        CodeGuard::clear($user);
         Announce::toSelf($user, 'Your password was reset', 'Every device was signed out. If that wasn\'t you, reset it again and turn on two-step sign-in.', url: '/dashboard/account/sessions');
 
         return response()->json(['reset' => true]);
