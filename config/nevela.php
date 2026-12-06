@@ -103,14 +103,15 @@ return [
         // medium_from and high_from: the scores (0 to 100) where a sign-in becomes each.
         // roles: stricter ones for accounts holding a role, by its name. An account with several
         // gets the strictest. Administrators by default: a new device on a new network (45) is
-        // high for one, so it is asked for a code (mode "on").
+        // high for one, so it is asked for a code (mode "on"). A script alone (40, like curl in a
+        // deploy) is medium: let in, and told.
         'suspicious' => [
             'mode' => env('NEVELA_SUSPICIOUS_SIGN_INS', 'monitor'),
             'keep_days' => env('NEVELA_SIGN_INS_KEEP_DAYS', 180),
             'medium_from' => 30,
             'high_from' => 60,
             'roles' => [
-                'ADMIN' => ['medium_from' => 20, 'high_from' => 40],
+                'ADMIN' => ['medium_from' => 20, 'high_from' => 45],
             ],
         ],
         // Wrong sign-in codes (Security\CodeGuard): past daily_limit in a day for one account,
