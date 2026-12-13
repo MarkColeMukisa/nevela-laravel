@@ -33,7 +33,8 @@
         "illuminate/console": "^13.0",
         "laravel/socialite": "^5.31",
         "lbuchs/webauthn": "^2.2",
-        "giggsey/libphonenumber-for-php-lite": "^9.0"
+        "giggsey/libphonenumber-for-php-lite": "^9.0",
+        "maxmind-db/reader": "^1.12"
     },
     "require-dev": {
         "phpunit/phpunit": "^12.0"

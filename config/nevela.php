@@ -120,6 +120,23 @@ return [
         'codes' => [
             'daily_limit' => env('NEVELA_WRONG_CODES_PER_DAY', 20),
         ],
+        // Countries (Security\Geo): where a sign-in comes from, for the suspicious sign-in checks
+        // (a new country, another country within the hour) and the emails ("in Uganda"). Told
+        // by a country database beside the app, MaxMind's free GeoLite2 Country, which
+        // `php artisan nevela:countries` fetches once the account ID and licence key are set and
+        // the scheduler keeps current; or by the header the network in front sets (Cloudflare's
+        // CF-IPCountry; '' to trust none). With neither, there are no country checks.
+        // only: the countries the app serves, as two-letter codes ("UG,KE,TZ"). A sign-in from
+        // anywhere else counts as high, so it is asked for a code. Empty: every country.
+        'countries' => [
+            'maxmind' => [
+                'account' => env('MAXMIND_ACCOUNT_ID'),
+                'key' => env('MAXMIND_LICENSE_KEY'),
+            ],
+            'database' => env('NEVELA_COUNTRY_DATABASE'),
+            'header' => env('NEVELA_COUNTRY_HEADER', 'CF-IPCountry'),
+            'only' => env('NEVELA_COUNTRIES_ONLY', ''),
+        ],
     ],
 
     /* URL prefix and middleware for generated resource routes (routes/nevela.php). */

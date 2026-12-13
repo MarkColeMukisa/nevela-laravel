@@ -13,6 +13,7 @@ use Nevela\Laravel\Auth\Social;
 use Nevela\Laravel\Auth\Web;
 use Nevela\Laravel\Forms\FormGuard;
 use Nevela\Laravel\Nevela;
+use Nevela\Laravel\Security\Geo;
 use Nevela\Laravel\Support\DashboardState;
 use Nevela\Laravel\Support\Frontends;
 use Nevela\Laravel\Support\PublishedConfig;
@@ -142,6 +143,21 @@ final class StatusCommand extends Command
             $row('Sign-ins', 'end after '.$length(Sessions::idleMinutes()).' unused, '.$length(Sessions::absoluteMinutes()).' at most <fg=yellow>(no short tokens or refresh until: php artisan migrate)</>');
         } else {
             $row('Sign-ins', Sessions::accessMinutes().'-minute tokens, end after '.$length(Sessions::idleMinutes()).' unused, '.$length(Sessions::absoluteMinutes()).' at most');
+        }
+
+        // --- where sign-ins come from (Security\Geo) ---
+        $database = Geo::path();
+        if (is_file($database)) {
+            $days = (int) floor((time() - (int) filemtime($database)) / 86400);
+            $row('Countries', $days > 30
+                ? "<fg=yellow>GeoLite2 database, {$days} days old (php artisan nevela:countries; the scheduler does it twice a week)</>"
+                : 'GeoLite2 database, updated '.($days === 0 ? 'today' : "{$days} day".($days === 1 ? '' : 's').' ago'));
+        } elseif (Geo::canFetch()) {
+            $row('Countries', '<fg=yellow>no database yet: php artisan nevela:countries</>');
+        } elseif (Geo::source() === 'header') {
+            $row('Countries', '<fg=gray>'.config('nevela.security.countries.header').' header only (MAXMIND_LICENSE_KEY for a database)</>');
+        } else {
+            $row('Countries', '<fg=gray>off</>');
         }
 
         // --- the app's own config/nevela.php ---

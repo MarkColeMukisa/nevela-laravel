@@ -86,6 +86,9 @@ final class SignIns
     /** The most times one person is told in an hour: someone signing in again and again mustn't flood their inbox. */
     public const TELLS_PER_HOUR = 5;
 
+    /** Another country this soon after the last sign-in can't be the same person travelling. */
+    public const HOP_SECONDS = 3600;
+
     /**
      * How risky this sign-in looks, before it is let in.
      *
@@ -97,6 +100,7 @@ final class SignIns
         $network = Addresses::of($request);
         [$browser, $platform] = self::device($agent);
         $userId = (string) $user->getAuthIdentifier();
+        $country = Geo::country($request);
         $reasons = [];
 
         // A sign-in that was asked for a code and never gave it doesn't make its device known.
@@ -108,6 +112,18 @@ final class SignIns
             }
             if ($network !== null && ! (clone $before)->where('network', $network)->exists()) {
                 $reasons['new-network'] = 20;
+            }
+            if ($country !== null) {
+                // Only against sign-ins whose country was known: switching countries on mustn't make everyone new.
+                $known = (clone $before)->whereNotNull('country');
+                if ((clone $known)->exists() && ! (clone $known)->where('country', $country)->exists()) {
+                    $reasons['new-country'] = 20;
+                }
+                // Another country within the hour: no one travels that fast, so one of the two isn't them.
+                $last = (clone $known)->orderByDesc('created_at')->orderByDesc('id')->first(['country', 'created_at']);
+                if ($last !== null && $last->country !== $country && Carbon::parse($last->created_at)->gt(now()->subSeconds(self::HOP_SECONDS))) {
+                    $reasons['country-hop'] = 30;
+                }
             }
         }
         $failures = is_string($user->email ?? null) ? SignInGuard::recentFailures($user->email) : 0;
@@ -135,6 +151,12 @@ final class SignIns
         }
 
         $score = min(100, array_sum($reasons));
+        // From a country the app doesn't serve: as risky as a high one, whatever else it scored.
+        $only = self::onlyCountries();
+        if ($country !== null && $only !== [] && ! in_array($country, $only, true)) {
+            $reasons['outside-countries'] = 0;
+            $score = max($score, self::thresholds($user)[1]);
+        }
 
         return [
             'user' => $userId,
@@ -143,7 +165,7 @@ final class SignIns
             'network' => $network,
             'browser' => $browser,
             'platform' => $platform,
-            'country' => self::country($request),
+            'country' => $country,
             'score' => $score,
             'level' => self::level($score, $user),
             'reasons' => array_keys($reasons),
@@ -311,12 +333,26 @@ final class SignIns
         return $marked > 0;
     }
 
-    /** "from 203.0.113.7 in KE", as much of it as is known. */
+    /** "from 203.0.113.7 in Kenya", as much of it as is known. */
     public static function where(array $verdict): string
     {
         $where = $verdict['ip'] !== null ? "from {$verdict['ip']}" : 'from an address we could not see';
 
-        return $verdict['country'] !== null ? "{$where} in {$verdict['country']}" : $where;
+        return $verdict['country'] !== null ? "{$where} in ".Geo::name((string) $verdict['country']) : $where;
+    }
+
+    /**
+     * The only countries the app serves, from security.countries.only: a sign-in from anywhere
+     * else counts as high. Empty: every country.
+     *
+     * @return list<string>
+     */
+    public static function onlyCountries(): array
+    {
+        $only = config('nevela.security.countries.only', []);
+        $only = is_string($only) ? explode(',', $only) : (array) $only;
+
+        return array_values(array_unique(array_filter(array_map(fn ($code) => strtoupper(trim((string) $code)), $only), fn ($code) => preg_match('/^[A-Z]{2}$/', $code) === 1)));
     }
 
     /** Low, medium or high, by the account's roles when it is given. */
@@ -443,19 +479,5 @@ final class SignIns
         $agent = trim((string) $agent);
 
         return $agent === '' || (bool) preg_match(self::AUTOMATED, $agent);
-    }
-
-    /**
-     * The country, only where Cloudflare in front of this app says it, and only for a request
-     * that came straight here: the web apps' server isn't where its visitor is.
-     */
-    private static function country(Request $request): ?string
-    {
-        if (Account::fromDashboard($request)) {
-            return null;
-        }
-        $code = strtoupper(trim((string) $request->header('CF-IPCountry', '')));
-
-        return preg_match('/^[A-Z]{2}$/', $code) && ! in_array($code, ['XX', 'T1'], true) ? $code : null;
     }
 }

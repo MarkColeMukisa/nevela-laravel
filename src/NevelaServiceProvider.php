@@ -35,6 +35,7 @@ use Nevela\Laravel\Console\BlogCommand;
 use Nevela\Laravel\Console\DeployCheckCommand;
 use Nevela\Laravel\Console\DevCommand;
 use Nevela\Laravel\Console\DigestCommand;
+use Nevela\Laravel\Console\CountriesCommand;
 use Nevela\Laravel\Console\DisposableCommand;
 use Nevela\Laravel\Console\FieldCommand;
 use Nevela\Laravel\Console\GenerateCommand;
@@ -79,6 +80,7 @@ use Nevela\Laravel\Notices\Conditions;
 use Nevela\Laravel\Notices\Notice;
 use Nevela\Laravel\Notices\Notices;
 use Nevela\Laravel\Security\Addresses;
+use Nevela\Laravel\Security\Geo;
 use Nevela\Laravel\Security\SecurityLog;
 use Nevela\Laravel\Security\SignIns;
 use Nevela\Laravel\Support\Fixed;
@@ -122,7 +124,7 @@ final class NevelaServiceProvider extends ServiceProvider
             $this->commands([
                 MakeResourceCommand::class, FieldCommand::class, AdoptCommand::class, BlogCommand::class, GenerateCommand::class, SeedCommand::class, UserCommand::class,
                 UpdateCommand::class, DevCommand::class, StatusCommand::class, VersionCommand::class, SetupCommand::class,
-                TrashCommand::class, Console\SecurityCommand::class, DigestCommand::class, DisposableCommand::class, PruneSessionsCommand::class, PublishCommand::class, DeployCheckCommand::class, RemoveResourceCommand::class, OpenApiCommand::class, Console\PushCommand::class,
+                TrashCommand::class, Console\SecurityCommand::class, DigestCommand::class, DisposableCommand::class, CountriesCommand::class, PruneSessionsCommand::class, PublishCommand::class, DeployCheckCommand::class, RemoveResourceCommand::class, OpenApiCommand::class, Console\PushCommand::class,
             ]);
 
             // What has been in the trash too long is removed each night, wherever the app's
@@ -141,6 +143,9 @@ final class NevelaServiceProvider extends ServiceProvider
                 // The bell's notices, once kept long enough, and whether a newer Nevela is out.
                 $schedule->call(fn () => Notices::prune() + Activity::prune())->dailyAt('03:55')->name('nevela:notifications:prune');
                 $schedule->call(fn () => Conditions::lookUpRelease())->dailyAt('04:10')->name('nevela:releases');
+                // The country database, once MaxMind's settings are there: twice a week keeps it inside
+                // GeoLite's 30 days, and an unchanged copy isn't downloaded again.
+                $schedule->command(CountriesCommand::class)->days([1, 4])->at('04:20')->withoutOverlapping()->when(fn () => Geo::canFetch());
             });
         }
 
