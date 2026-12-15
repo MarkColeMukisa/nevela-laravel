@@ -245,6 +245,13 @@ final class NevelaServiceProvider extends ServiceProvider
         $kernel->prependMiddleware(ScannerShield::class);
         $kernel->prependMiddleware(BlockedAddresses::class);
 
+        // laravel/mcp writes a 401's WWW-Authenticate itself: pointed at our metadata, not Passport's.
+        // Here, not with the routes, so it holds when they are cached.
+        if (AgentKeys::enabled()) {
+            \Laravel\Mcp\Server\Middleware\AddWwwAuthenticateHeader::resolveResourceMetadataUrlUsing(
+                fn ($request) => \Nevela\Laravel\Mcp\OAuth::ready() ? \Nevela\Laravel\Mcp\OAuth::base($request).'/.well-known/oauth-protected-resource/'.\Nevela\Laravel\Mcp\OAuth::path() : null
+            );
+        }
         if (! $this->app->routesAreCached()) {
             $this->registerRoutes();
         }
@@ -432,6 +439,25 @@ final class NevelaServiceProvider extends ServiceProvider
         Route::prefix($prefix)->middleware(['api', 'signed:relative', 'throttle:60,1'])->get('_nevela/private-link/{slug}/{id}/{field}', [UploadController::class, 'signed'])
             ->name('nevela.private.signed');
 
+        // The MCP server, for AI agents: signed in with an agent key by its own middleware, which
+        // tells an app without one how to sign in. And what that app reads and calls to do it.
+        if (AgentKeys::enabled()) {
+            // The app's own middleware (nevela.middleware) as for every signed-in route, but the
+            // sign-in is OnlyAgentKeys': auth:sanctum would refuse before it could say where to sign in.
+            $mcp = array_values(array_filter((array) config('nevela.middleware', ['api', 'auth:sanctum']), fn ($one) => ! is_string($one) || ! str_starts_with($one, 'auth')));
+            Route::prefix($prefix)->middleware([...$mcp, OnlyAgentKeys::class, 'throttle:nevela-api'])->name('nevela.')
+                ->group(fn () => Mcp::web('mcp', NevelaServer::class)->name('mcp'));
+            Route::get('.well-known/oauth-protected-resource/{path?}', [Http\OAuthController::class, 'resourceMetadata'])
+                ->where('path', '.*')->middleware('throttle:60,1')->name('nevela.oauth.resource');
+            Route::get('.well-known/oauth-authorization-server/{path?}', [Http\OAuthController::class, 'serverMetadata'])
+                ->where('path', '.*')->middleware('throttle:60,1')->name('nevela.oauth.server');
+            Route::prefix($prefix)->middleware('api')->name('nevela.oauth.')->group(function () {
+                Route::post('oauth/register', [Http\OAuthController::class, 'register'])->middleware('throttle:10,1')->name('register');
+                Route::get('oauth/authorize', [Http\OAuthController::class, 'authorize'])->middleware('throttle:30,1')->name('authorize');
+                Route::post('oauth/token', [Http\OAuthController::class, 'token'])->middleware('throttle:30,1')->name('token');
+            });
+        }
+
         // Signed in, and limited (nevela-api, above): after the sign-in, so it knows who is asking.
         $signedIn = [...(array) config('nevela.middleware', ['api', 'auth:sanctum']), 'throttle:nevela-api'];
         Route::prefix($prefix)->middleware($signedIn)->name('nevela.')->group(function () {
@@ -508,9 +534,9 @@ final class NevelaServiceProvider extends ServiceProvider
             Route::get('_nevela/agent-keys', [Http\AgentKeysController::class, 'index'])->name('agent-keys.index');
             Route::post('_nevela/agent-keys', [Http\AgentKeysController::class, 'store'])->name('agent-keys.store');
             Route::delete('_nevela/agent-keys/{id}', [Http\AgentKeysController::class, 'destroy'])->whereNumber('id')->name('agent-keys.destroy');
-            if (AgentKeys::enabled()) {
-                Mcp::web('mcp', NevelaServer::class)->middleware(OnlyAgentKeys::class)->name('mcp');
-            }
+            // Connecting an AI app by signing in (Mcp\OAuth): the dashboard's Connect page asks these.
+            Route::get('_nevela/oauth/consent', [Http\OAuthController::class, 'details'])->name('oauth.consent.show');
+            Route::post('_nevela/oauth/consent', [Http\OAuthController::class, 'decide'])->name('oauth.consent.decide');
 
             // A resource's own actions: on one record, and on the list or a selection from it.
             Route::post('{slug}/_actions/{action}', [ActionController::class, 'collection'])->name('actions.collection');
