@@ -22,9 +22,12 @@ use Nevela\Laravel\Support\SchemaFacts;
  * has a free tier); the provider's key is in the provider's own variable (GROQ_API_KEY).
  * Conversations are kept in laravel/ai's tables, each to the person who had it.
  */
-#[MaxSteps(20)]
+#[MaxSteps(self::STEPS)]
 final class Assistant implements Agent, Conversational, HasTools
 {
+    /** The most steps (model calls) one turn takes before it stops and answers with what it has. */
+    public const STEPS = 20;
+
     use Promptable, RemembersConversations;
 
     /** Each provider's key, by the variable laravel/ai reads it from: what to tell someone to set. */
