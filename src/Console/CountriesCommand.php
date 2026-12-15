@@ -4,6 +4,7 @@ namespace Nevela\Laravel\Console;
 
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use MaxMind\Db\Reader;
 use Nevela\Laravel\Security\Geo;
@@ -87,11 +88,24 @@ final class CountriesCommand extends Command
     /** The .mmdb in the archive, once it opens as a country database; null for anything else. */
     private static function extract(string $archive, string $work): ?string
     {
+        $plain = substr($archive, 0, -strlen('.gz'));
         try {
-            $tar = (new \PharData($archive))->decompress();
+            $gz = new \PharData($archive);
+            $tar = $gz->decompress();
             $tar->extractTo($work.'/out', null, true);
         } catch (Throwable) {
             return null;
+        } finally {
+            // PHP keeps an archive it has opened open until it is let go of: on Windows the
+            // folder couldn't be removed afterwards. unlinkArchive closes it as well as deleting it.
+            unset($gz, $tar);
+            foreach ([$plain, $archive] as $file) {
+                try {
+                    is_file($file) && \PharData::unlinkArchive($file);
+                } catch (Throwable) {
+                    // Not one PHP has open: the folder's removal deletes it.
+                }
+            }
         }
         foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($work.'/out', \FilesystemIterator::SKIP_DOTS)) as $file) {
             if (str_ends_with($file->getFilename(), '.mmdb')) {
@@ -110,14 +124,11 @@ final class CountriesCommand extends Command
         return null;
     }
 
+    /** The work folder goes, as far as it can: tidying up never fails an update that worked. */
     private static function remove(string $dir): void
     {
-        if (! is_dir($dir)) {
-            return;
+        if (is_dir($dir)) {
+            File::deleteDirectory($dir);
         }
-        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST) as $item) {
-            $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
-        }
-        rmdir($dir);
     }
 }
