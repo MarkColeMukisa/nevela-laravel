@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
+use Laravel\Mcp\Facades\Mcp;
 use Laravel\Sanctum\Sanctum;
 use Nevela\Laravel\Access\Access;
 use Nevela\Laravel\Activity\Activity;
@@ -31,6 +32,7 @@ use Nevela\Laravel\Access\Visibility;
 use Nevela\Laravel\Auth\Account;
 use Nevela\Laravel\Auth\Sessions;
 use Nevela\Laravel\Console\AdoptCommand;
+use Nevela\Laravel\Console\AgentKeyCommand;
 use Nevela\Laravel\Console\BlogCommand;
 use Nevela\Laravel\Console\DeployCheckCommand;
 use Nevela\Laravel\Console\DevCommand;
@@ -57,6 +59,9 @@ use Nevela\Laravel\Http\Access\RolesAreSetUp;
 use Nevela\Laravel\Http\Access\RolesController;
 use Nevela\Laravel\Http\Access\UsersController;
 use Nevela\Laravel\Http\FlareErrors;
+use Nevela\Laravel\Mcp\AgentKeys;
+use Nevela\Laravel\Mcp\NevelaServer;
+use Nevela\Laravel\Mcp\OnlyAgentKeys;
 use Nevela\Laravel\Http\FormsController;
 use Nevela\Laravel\Http\Auth\AccountController;
 use Nevela\Laravel\Http\Auth\ConfirmController;
@@ -123,7 +128,7 @@ final class NevelaServiceProvider extends ServiceProvider
             $this->publishes([__DIR__.'/../config/nevela.php' => config_path('nevela.php')], 'nevela-config');
             $this->commands([
                 MakeResourceCommand::class, FieldCommand::class, AdoptCommand::class, BlogCommand::class, GenerateCommand::class, SeedCommand::class, UserCommand::class,
-                UpdateCommand::class, DevCommand::class, StatusCommand::class, VersionCommand::class, SetupCommand::class,
+                UpdateCommand::class, DevCommand::class, StatusCommand::class, VersionCommand::class, SetupCommand::class, AgentKeyCommand::class,
                 TrashCommand::class, Console\SecurityCommand::class, DigestCommand::class, DisposableCommand::class, CountriesCommand::class, PruneSessionsCommand::class, PublishCommand::class, DeployCheckCommand::class, RemoveResourceCommand::class, OpenApiCommand::class, Console\PushCommand::class,
             ]);
 
@@ -498,6 +503,14 @@ final class NevelaServiceProvider extends ServiceProvider
             ]))->name('resources');
             // The same, as an OpenAPI document: every resource's routes, fields and permissions.
             Route::get('_nevela/openapi.json', OpenApiController::class)->name('openapi');
+
+            // AI agents: the keys a person makes for them, and the MCP server they connect to with one (Mcp\AgentKeys).
+            Route::get('_nevela/agent-keys', [Http\AgentKeysController::class, 'index'])->name('agent-keys.index');
+            Route::post('_nevela/agent-keys', [Http\AgentKeysController::class, 'store'])->name('agent-keys.store');
+            Route::delete('_nevela/agent-keys/{id}', [Http\AgentKeysController::class, 'destroy'])->whereNumber('id')->name('agent-keys.destroy');
+            if (AgentKeys::enabled()) {
+                Mcp::web('mcp', NevelaServer::class)->middleware(OnlyAgentKeys::class)->name('mcp');
+            }
 
             // A resource's own actions: on one record, and on the list or a selection from it.
             Route::post('{slug}/_actions/{action}', [ActionController::class, 'collection'])->name('actions.collection');

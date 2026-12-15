@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Nevela\Laravel\Access\Access;
 use Nevela\Laravel\Access\ClosedAccounts;
+use Nevela\Laravel\Mcp\AgentKeys;
 use Nevela\Laravel\Push\Push;
 use Nevela\Laravel\Support\SchemaFacts;
 
@@ -304,6 +305,10 @@ final class Sessions
     {
         if (self::of($token) !== null) {
             return true;
+        }
+        // An AI agent's key (Mcp\AgentKeys): only at the MCP endpoint, and its own expiry instead of a sign-in's limits.
+        if (AgentKeys::isKey($token)) {
+            return AgentKeys::enabled() && AgentKeys::acceptedOn(request());
         }
         $created = $token->created_at ?? null;
         $used = $token->last_used_at ?? $created;

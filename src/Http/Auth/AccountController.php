@@ -400,11 +400,11 @@ final class AccountController
         return response()->noContent();
     }
 
-    /** DELETE auth/sessions: sign every other device out. */
+    /** DELETE auth/sessions: sign every other device out. AI agents' keys are kept: they are revoked one by one, under Account → AI agents. */
     public function revokeOtherSessions(Request $request): JsonResponse
     {
         $user = $request->user();
 
-        return response()->json(['revoked' => Account::revokeTokens($user, $user->currentAccessToken()?->getKey())]);
+        return response()->json(['revoked' => Account::revokeTokens($user, $user->currentAccessToken()?->getKey(), keepAgentKeys: true)]);
     }
 }

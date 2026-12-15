@@ -102,6 +102,8 @@ final class Chain
                 ->when($joins !== null, fn ($query) => $query->select('*')->selectSub(
                     DB::table(Activity::TABLE)->select('group_id')
                         ->where('user_id', $joins['user_id'])->where('action', $joins['action'])->where('resource', $joins['resource'])
+                        // An agent's changes are a line of their own, not joined to the person's.
+                        ->when(array_key_exists('via', $joins), fn ($query) => $joins['via'] === null ? $query->whereNull('via') : $query->where('via', $joins['via']))
                         // updated_at as well: the same as created_at in a sealed entry, written once,
                         // and the one the index has. Without it, someone with thousands of entries
                         // has them all read, under the lock every write waits on.

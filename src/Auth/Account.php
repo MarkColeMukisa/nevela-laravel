@@ -11,6 +11,7 @@ use Illuminate\Validation\Rules\Password;
 use Nevela\Laravel\Access\Access;
 use Nevela\Laravel\Access\ClosedAccounts;
 use Nevela\Laravel\Access\Permissions;
+use Nevela\Laravel\Mcp\AgentKeys;
 use Nevela\Laravel\Media\Uploads;
 use Nevela\Laravel\Models\TwoFactor;
 use Nevela\Laravel\Security\SignIns;
@@ -259,9 +260,10 @@ final class Account
     /**
      * Sign every device out, except the one asking when `$except` (the id of its access
      * token) is given. Its whole session is kept, and every other one ends. Returns how
-     * many devices were signed out.
+     * many devices were signed out. AI agents' keys end too, unless `$keepAgentKeys`: signing
+     * out of other devices leaves them, putting an account right doesn't.
      */
-    public static function revokeTokens(mixed $user, mixed $except = null): int
+    public static function revokeTokens(mixed $user, mixed $except = null, bool $keepAgentKeys = false): int
     {
         $tokens = DB::table('personal_access_tokens')
             ->where('tokenable_type', $user->getMorphClass())
@@ -269,8 +271,13 @@ final class Account
         $keep = $except === null ? null : Sessions::of((clone $tokens)->where('id', $except)->first());
         $sessions = Sessions::revokeAll($user, $keep);
 
+        // AI agents' keys end too, unless kept: whoever is putting an account right would be let back in by one.
+        if (! $keepAgentKeys) {
+            (clone $tokens)->where('name', 'like', AgentKeys::PREFIX.'%')->delete();
+        }
         // Tokens that belong to no session (from before sessions, or the app's own) are devices too.
         $others = (clone $tokens)->where('name', 'not like', Sessions::TOKEN_PREFIX.'%')
+            ->where('name', 'not like', AgentKeys::PREFIX.'%')
             ->when($except !== null, fn ($query) => $query->where('id', '!=', $except))->delete();
         // And any token left of a session that has ended.
         (clone $tokens)->where('name', 'like', Sessions::TOKEN_PREFIX.'%')

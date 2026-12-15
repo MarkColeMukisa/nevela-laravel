@@ -66,6 +66,7 @@ final class PublishedConfig
         'auth.confirm' => '0.42.0',
         'security' => '0.43.0',
         'audit' => '0.45.0',
+        'mcp' => '0.51.0',
     ];
 
     /**

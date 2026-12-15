@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Nevela\Laravel\Access\Access;
 use Nevela\Laravel\Auth\Account;
+use Nevela\Laravel\Mcp\AgentKeys;
 use Nevela\Laravel\Nevela;
 use Nevela\Laravel\Notices\Announce;
 use Nevela\Laravel\Support\Descriptor;
@@ -75,17 +76,18 @@ final class Activity
         $id = (string) $model->getKey();
         $label = self::labelOf($descriptor, $model);
         $key = $model::class.'#'.$id;
+        $via = self::via();
 
         // Only once the change is kept: a create inside a transaction that is rolled back
         // never happened. Outside a transaction this runs at once.
-        DB::afterCommit(function () use ($key, $action, $descriptor, $user, $id, $label) {
+        DB::afterCommit(function () use ($key, $action, $descriptor, $user, $id, $label, $via) {
             $before = self::$pending[$key]['action'] ?? null;
             // A change is the least of what can happen to a record: restoring one saves it,
             // and so does anything done to one just created.
             if ($action === 'updated' && $before !== null) {
                 return;
             }
-            self::$pending[$key] = ['action' => $action, 'descriptor' => $descriptor, 'user' => $user, 'id' => $id, 'label' => $label];
+            self::$pending[$key] = ['action' => $action, 'descriptor' => $descriptor, 'user' => $user, 'id' => $id, 'label' => $label, 'via' => $via];
         });
     }
 
@@ -106,7 +108,7 @@ final class Activity
             $groups = [];
             foreach ($pending as $entry) {
                 $who = (string) $entry['user']->getAuthIdentifier();
-                $groups["{$who}|{$entry['action']}|{$entry['descriptor']->name}"][] = $entry;
+                $groups["{$who}|{$entry['action']}|{$entry['descriptor']->name}|".($entry['via'] ?? '')][] = $entry;
             }
             // Each on its own: one that fails mustn't lose the rest.
             foreach ($groups as $entries) {
@@ -152,6 +154,7 @@ final class Activity
             ->when($filters['resource'] ?? null, fn ($q, $resource) => $q->where('resource', $resource))
             ->when($filters['action'] ?? null, fn ($q, $action) => $q->where('action', $action))
             ->when($filters['user'] ?? null, fn ($q, $user) => $q->where('user_id', $user));
+        $via = SchemaFacts::hasColumn(self::TABLE, 'via');
         if (Chain::ready()) {
             // One line per group: entries are stored one per request and joined here. Which lines
             // this page has, newest first by their latest entry: read from the newest entries back
@@ -189,8 +192,8 @@ final class Activity
             $total = (clone $query)->whereColumn('group_id', 'id')->count();
             $rows = $groups === [] ? collect() : DB::table(self::TABLE)
                 ->whereIn('group_id', $groups)
-                ->select('group_id', 'user_id', 'action', 'resource', DB::raw('SUM(count) as count'), DB::raw('MIN(created_at) as created_at'), DB::raw('MAX(updated_at) as updated_at'))
-                ->groupBy('group_id', 'user_id', 'action', 'resource')
+                ->select([...['group_id', 'user_id', 'action', 'resource'], ...($via ? ['via'] : []), DB::raw('SUM(count) as count'), DB::raw('MIN(created_at) as created_at'), DB::raw('MAX(updated_at) as updated_at')])
+                ->groupBy('group_id', 'user_id', 'action', 'resource', ...($via ? ['via'] : []))
                 ->get()->sortBy(fn ($row) => $order[(string) $row->group_id])->values();
             // What a line of one record calls it, and which record: from its one entry.
             $single = $rows->filter(fn ($row) => (int) $row->count === 1)->pluck('group_id')->all();
@@ -229,12 +232,24 @@ final class Activity
                     'recordId' => $count === 1 ? ($ids[0] ?? null) : null,
                     'url' => self::url($descriptor, $row->action, $count === 1 ? ($ids[0] ?? null) : null, $mayDelete[$descriptor->name]),
                     'user' => $row->user_id === null ? null : ['id' => $row->user_id, 'name' => $names[$row->user_id] ?? null],
+                    'via' => $row->via ?? null,
                     'at' => Carbon::parse($row->updated_at)->toIso8601String(),
                     'startedAt' => Carbon::parse($row->created_at)->toIso8601String(),
                 ];
             })->values()->all(),
             'meta' => ['page' => $page, 'perPage' => $perPage, 'total' => $total, 'totalPages' => (int) ceil($total / $perPage)],
         ];
+    }
+
+    /** The AI agent a change came through (Mcp\AgentKeys): its key's name, or null when the person made it themselves. */
+    private static function via(): ?string
+    {
+        if (! app()->bound('request') || request()->attributes->get(AgentKeys::ATTRIBUTE) !== true) {
+            return null;
+        }
+        $token = request()->user()?->currentAccessToken();
+
+        return AgentKeys::isKey($token) ? Str::limit(AgentKeys::nameOf($token), 80, '') : null;
     }
 
     /** Remove what has been kept long enough. Returns how many rows were removed. */
@@ -295,7 +310,7 @@ final class Activity
      * One person's one kind of change to one resource: added to their row for it when that
      * is recent, else a row of its own. Then the bell, for those it is announced to.
      *
-     * @param  non-empty-list<array{action: string, descriptor: Descriptor, user: Model, id: string, label: string}>  $entries
+     * @param  non-empty-list<array{action: string, descriptor: Descriptor, user: Model, id: string, label: string, via?: string|null}>  $entries
      */
     private static function write(array $entries): void
     {
@@ -314,6 +329,10 @@ final class Activity
             'record_ids' => json_encode(array_slice($ids, 0, self::KEEP_IDS)),
             'label' => $entries[0]['label'] !== '' ? Str::limit($entries[0]['label'], 252) : null,
         ];
+        $via = $entries[0]['via'] ?? null;
+        if (SchemaFacts::hasColumn(self::TABLE, 'via')) {
+            $row['via'] = $via;
+        }
         if (Chain::ready()) {
             // Written once and sealed, never added to: the page joins a run of them into one line
             // by its group, the same person, change and resource within a couple of minutes.
@@ -322,6 +341,7 @@ final class Activity
                 'action' => $action,
                 'resource' => $descriptor->name,
                 'since' => $now->copy()->subSeconds(self::MERGE_SECONDS)->format('Y-m-d H:i:s'),
+                ...(array_key_exists('via', $row) ? ['via' => $via] : []),
             ]);
         } else {
             // Before the chain's migration: one row each, as the page then shows them.

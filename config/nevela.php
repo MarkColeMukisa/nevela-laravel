@@ -139,6 +139,22 @@ return [
         ],
     ],
 
+    /*
+     * The MCP server, at /api/mcp: how an AI agent (Claude, ChatGPT, Cursor, any MCP client)
+     * reads and changes the app's records, with an agent key a person makes under Account →
+     * AI agents. A key can do what its person can, and no more; it works nowhere else in the
+     * API. "writes" off makes every key read-only. A key lasts "key_days" at most, an
+     * administrator's "admin_key_days" (0: as long as its person chooses). "instructions" is
+     * added to what the server tells an agent about the app.
+     */
+    'mcp' => [
+        'enabled' => (bool) env('NEVELA_MCP', true),
+        'writes' => (bool) env('NEVELA_MCP_WRITES', true),
+        'key_days' => (int) env('NEVELA_MCP_KEY_DAYS', 90),
+        'admin_key_days' => (int) env('NEVELA_MCP_ADMIN_KEY_DAYS', 30),
+        'instructions' => env('NEVELA_MCP_INSTRUCTIONS', ''),
+    ],
+
     /* URL prefix and middleware for generated resource routes (routes/nevela.php). */
     'prefix' => 'api',
     'middleware' => ['api', 'auth:sanctum'],

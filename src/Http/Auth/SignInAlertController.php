@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Nevela\Laravel\Access\ClosedAccounts;
 use Nevela\Laravel\Auth\Account;
 use Nevela\Laravel\Auth\Web;
+use Nevela\Laravel\Mcp\AgentKeys;
 use Nevela\Laravel\Notices\Announce;
 use Nevela\Laravel\Security\SignIns;
 
@@ -49,6 +50,8 @@ final class SignInAlertController
         $method = ! Web::exists() || ($input['method'] ?? null) === 'code' ? 'code' : 'link';
         // Once per answer: pressing it again ends nothing new and sends no second email.
         if ($first) {
+            // Whoever it was could have made an AI agent a key: those end now, not at the reset.
+            AgentKeys::revokeAll($user);
             AccountController::sendReset($user, $method, $request);
             Announce::toSelf($user, 'A sign-in you didn\'t make was ended', 'We emailed you a way to choose a new password. Choosing one signs out every device.', 'warning');
         }
