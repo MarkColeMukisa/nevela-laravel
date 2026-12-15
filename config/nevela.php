@@ -155,6 +155,20 @@ return [
         'instructions' => env('NEVELA_MCP_INSTRUCTIONS', ''),
     ],
 
+    /*
+     * The dashboard's assistant (Assistant\Assistant): a chat for staff that reads and changes
+     * records with the MCP server's tools, each change approved by the person in the chat.
+     * Groq by default; set the provider's key (GROQ_API_KEY) to use it. Another provider:
+     * NEVELA_ASSISTANT_PROVIDER=anthropic and ANTHROPIC_API_KEY, or any laravel/ai provider.
+     * What it is told about the app is nevela.mcp.instructions, shared with outside agents.
+     */
+    'assistant' => [
+        'enabled' => (bool) env('NEVELA_ASSISTANT', true),
+        'provider' => env('NEVELA_ASSISTANT_PROVIDER', 'groq'),
+        'model' => env('NEVELA_ASSISTANT_MODEL'),
+        'writes' => (bool) env('NEVELA_ASSISTANT_WRITES', true),
+    ],
+
     /* URL prefix and middleware for generated resource routes (routes/nevela.php). */
     'prefix' => 'api',
     'middleware' => ['api', 'auth:sanctum'],

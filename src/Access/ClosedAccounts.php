@@ -201,6 +201,7 @@ final class ClosedAccounts
                     DB::table($table)->where('user_id', $key)->delete();
                 }
             }
+            \Nevela\Laravel\Assistant\Assistant::forget($user);
             $user->delete();
         });
         Access::forget();

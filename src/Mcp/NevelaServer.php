@@ -112,7 +112,7 @@ final class NevelaServer extends Server
     private static function resources(): Response
     {
         $user = request()->user();
-        $writes = AgentKeys::canWrite($user?->currentAccessToken());
+        $writes = Dispatcher::mayWrite();
         $found = [];
         foreach (Nevela::all() as $d) {
             if (! $user?->can("{$d->table}.view")) {

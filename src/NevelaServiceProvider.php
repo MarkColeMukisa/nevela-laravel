@@ -301,6 +301,11 @@ final class NevelaServiceProvider extends ServiceProvider
         // stolen token can't be run as fast as a script likes, and per address, so a script
         // can't spread itself over many accounts. 0 switches either off.
         RateLimiter::for('nevela-api', function (Request $request) {
+            // A tool call's request inside the API (Mcp\Dispatcher): the agent's own request was counted,
+            // and a turn's steps are capped, so counting these too would only use the person's allowance twice.
+            if (is_string($request->attributes->get(\Nevela\Laravel\Mcp\Dispatcher::VIA)) || $request->attributes->get(AgentKeys::ATTRIBUTE) === true) {
+                return Limit::none();
+            }
             $limits = [];
             $person = (int) config('nevela.security.api_per_person', 600);
             $user = $request->user();
@@ -537,6 +542,14 @@ final class NevelaServiceProvider extends ServiceProvider
             // Connecting an AI app by signing in (Mcp\OAuth): the dashboard's Connect page asks these.
             Route::get('_nevela/oauth/consent', [Http\OAuthController::class, 'details'])->name('oauth.consent.show');
             Route::post('_nevela/oauth/consent', [Http\OAuthController::class, 'decide'])->name('oauth.consent.decide');
+
+            // The dashboard's assistant: staff ask in plain words, a model does it with the MCP tools.
+            // Each message costs a call to the model, so fewer of those than of other requests.
+            Route::get('_nevela/assistant', [Http\AssistantController::class, 'index'])->name('assistant.index');
+            Route::post('_nevela/assistant', [Http\AssistantController::class, 'send'])->middleware('throttle:20,1')->name('assistant.send');
+            Route::get('_nevela/assistant/{conversation}', [Http\AssistantController::class, 'show'])->where('conversation', '[A-Za-z0-9-]{1,36}')->name('assistant.show');
+            Route::post('_nevela/assistant/{conversation}/decide', [Http\AssistantController::class, 'decide'])->where('conversation', '[A-Za-z0-9-]{1,36}')->middleware('throttle:20,1')->name('assistant.decide');
+            Route::delete('_nevela/assistant/{conversation}', [Http\AssistantController::class, 'destroy'])->where('conversation', '[A-Za-z0-9-]{1,36}')->name('assistant.destroy');
 
             // A resource's own actions: on one record, and on the list or a selection from it.
             Route::post('{slug}/_actions/{action}', [ActionController::class, 'collection'])->name('actions.collection');

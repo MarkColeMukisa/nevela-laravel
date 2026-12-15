@@ -67,6 +67,7 @@ final class PublishedConfig
         'security' => '0.43.0',
         'audit' => '0.45.0',
         'mcp' => '0.51.0',
+        'assistant' => '0.53.0',
     ];
 
     /**

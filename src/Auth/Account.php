@@ -60,7 +60,9 @@ final class Account
             'permissions' => Permissions::expand($grants),
             'isAdmin' => Permissions::hasAll($grants),
             // Staff or a customer (self::isStaff): which of the app's faces they are given.
-            'staff' => self::isStaff($roles, Permissions::hasAll($grants)),
+            'staff' => $staff = self::isStaff($roles, Permissions::hasAll($grants)),
+            // Whether the dashboard's assistant is theirs to use: staff, where the app has it on.
+            'assistant' => $staff && \Nevela\Laravel\Assistant\Assistant::ready(),
             'emailVerified' => ($user->email_verified_at ?? null) !== null,
             'twoFactorEnabled' => self::twoFactor($user)?->enabled_at !== null,
             // The key is what is stored; "image" is the small rendition, ready for an <img>.

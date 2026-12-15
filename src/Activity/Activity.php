@@ -244,7 +244,14 @@ final class Activity
     /** The AI agent a change came through (Mcp\AgentKeys): its key's name, or null when the person made it themselves. */
     private static function via(): ?string
     {
-        if (! app()->bound('request') || request()->attributes->get(AgentKeys::ATTRIBUTE) !== true) {
+        if (! app()->bound('request')) {
+            return null;
+        }
+        $via = request()->attributes->get(\Nevela\Laravel\Mcp\Dispatcher::VIA);
+        if (is_string($via) && $via !== '') {
+            return Str::limit($via, 80, ''); // the dashboard's assistant
+        }
+        if (request()->attributes->get(AgentKeys::ATTRIBUTE) !== true) {
             return null;
         }
         $token = request()->user()?->currentAccessToken();

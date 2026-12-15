@@ -38,6 +38,29 @@ final class ApiTool extends Tool
         return ($this->run)($request->all());
     }
 
+    /** The arguments, as JSON schema, for the assistant (Assistant\AssistantTool). @return array<string, array<string, mixed>> */
+    public function properties(): array
+    {
+        return $this->properties;
+    }
+
+    /** @return list<string> */
+    public function requiredArguments(): array
+    {
+        return $this->required;
+    }
+
+    /** @param  array<string, mixed>  $arguments */
+    public function run(array $arguments): Response
+    {
+        return ($this->run)($arguments);
+    }
+
+    public function changes(): bool
+    {
+        return $this->changes;
+    }
+
     public function annotations(): array
     {
         return [
