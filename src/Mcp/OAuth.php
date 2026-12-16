@@ -41,9 +41,17 @@ final class OAuth
         return AgentKeys::enabled() && SchemaFacts::hasTable(self::CLIENTS) && SchemaFacts::hasTable(self::CODES);
     }
 
-    /** "https://api.example.com": this API as the AI app reaches it, https when a proxy in front says so. */
+    /**
+     * "https://api.example.com": this API as the AI app reaches it. NEVELA_MCP_URL's host when it
+     * is set, so sign-in agrees with the address the Connector page shows; else the host the app
+     * arrived on, https when a proxy in front says so.
+     */
     public static function base(?Request $request = null): string
     {
+        $set = parse_url(trim((string) config('nevela.mcp.url', '')));
+        if (is_array($set) && isset($set['scheme'], $set['host'])) {
+            return $set['scheme'].'://'.$set['host'].(isset($set['port']) ? ':'.$set['port'] : '');
+        }
         $request ??= request();
         $https = $request->isSecure() || strtolower((string) $request->header('X-Forwarded-Proto', '')) === 'https';
 

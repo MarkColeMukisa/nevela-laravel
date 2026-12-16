@@ -61,7 +61,8 @@ final class AgentKeysController extends Controller
     private static function meta(Request $request): array
     {
         return [
-            'url' => url(trim((string) config('nevela.prefix', 'api'), '/').'/mcp'),
+            // The public address, not this request's host: the web app asks from inside.
+            'url' => AgentKeys::address(),
             'writes' => AgentKeys::writesAllowed(),
             'mostDays' => AgentKeys::days($request->user(), null),
         ];

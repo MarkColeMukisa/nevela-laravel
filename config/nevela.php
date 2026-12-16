@@ -153,6 +153,9 @@ return [
         'key_days' => (int) env('NEVELA_MCP_KEY_DAYS', 90),
         'admin_key_days' => (int) env('NEVELA_MCP_ADMIN_KEY_DAYS', 30),
         'instructions' => env('NEVELA_MCP_INSTRUCTIONS', ''),
+        // The address AI apps connect to, as shown on the dashboard's Connector page. Empty:
+        // APP_URL with /api/mcp. Set it when the API is reached from outside on another address.
+        'url' => env('NEVELA_MCP_URL', ''),
     ],
 
     /*

@@ -145,6 +145,21 @@ final class AgentKeys
     }
 
     /** Whether any key may change records: NEVELA_MCP_WRITES. Off, every key is read-only. */
+    /**
+     * The MCP server's address as an AI app outside reaches it: NEVELA_MCP_URL when set, else the
+     * API's APP_URL with /api/mcp. Never the host of the request asking, which for the dashboard
+     * is the web app calling Laravel from inside, maybe on an address nothing outside can reach.
+     */
+    public static function address(): string
+    {
+        $set = trim((string) config('nevela.mcp.url', ''));
+        if ($set !== '') {
+            return rtrim($set, '/');
+        }
+
+        return rtrim((string) config('app.url'), '/').'/'.OAuth::path();
+    }
+
     public static function writesAllowed(): bool
     {
         return (bool) config('nevela.mcp.writes', true);

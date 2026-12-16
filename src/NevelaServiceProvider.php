@@ -547,6 +547,12 @@ final class NevelaServiceProvider extends ServiceProvider
             // Each message costs a call to the model, so fewer of those than of other requests.
             Route::get('_nevela/assistant', [Http\AssistantController::class, 'index'])->name('assistant.index');
             Route::post('_nevela/assistant', [Http\AssistantController::class, 'send'])->middleware('throttle:20,1')->name('assistant.send');
+            Route::post('_nevela/assistant/check', [Http\AssistantController::class, 'check'])->middleware('throttle:6,1')->name('assistant.check');
+            // What the assistant knows that isn't in the records: documents staff add, and the search its tool runs.
+            Route::get('_nevela/knowledge', [Http\KnowledgeController::class, 'index'])->name('knowledge.index');
+            Route::post('_nevela/knowledge', [Http\KnowledgeController::class, 'store'])->name('knowledge.store');
+            Route::get('_nevela/knowledge/search', [Http\KnowledgeController::class, 'search'])->name('knowledge.search');
+            Route::delete('_nevela/knowledge/{id}', [Http\KnowledgeController::class, 'destroy'])->whereNumber('id')->name('knowledge.destroy');
             Route::get('_nevela/assistant/{conversation}', [Http\AssistantController::class, 'show'])->where('conversation', '[A-Za-z0-9-]{1,36}')->name('assistant.show');
             Route::post('_nevela/assistant/{conversation}/decide', [Http\AssistantController::class, 'decide'])->where('conversation', '[A-Za-z0-9-]{1,36}')->middleware('throttle:20,1')->name('assistant.decide');
             Route::delete('_nevela/assistant/{conversation}', [Http\AssistantController::class, 'destroy'])->where('conversation', '[A-Za-z0-9-]{1,36}')->name('assistant.destroy');

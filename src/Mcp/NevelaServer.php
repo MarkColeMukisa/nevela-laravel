@@ -4,6 +4,8 @@ namespace Nevela\Laravel\Mcp;
 
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server;
+use Nevela\Laravel\Assistant\Assistant;
+use Nevela\Laravel\Assistant\Knowledge;
 use Nevela\Laravel\Nevela;
 use Nevela\Laravel\Support\Descriptor;
 use Nevela\Laravel\Support\Field;
@@ -32,11 +34,26 @@ final class NevelaServer extends Server
     protected function boot(): void
     {
         $this->name = (string) config('app.name', 'Nevela app');
-        $this->instructions = self::instructions();
-        $this->tools = self::tools(AgentKeys::canWrite(request()->user()?->currentAccessToken()));
+        $user = request()->user();
+        $knowledge = self::knowledge($user);
+        $this->instructions = self::instructions($knowledge);
+        $this->tools = [
+            ...self::tools(AgentKeys::canWrite($user?->currentAccessToken())),
+            ...($knowledge ? [self::knowledgeTool()] : []),
+        ];
     }
 
-    public static function instructions(): string
+    /**
+     * Whether the agent gets search_knowledge: when staff have added documents to the knowledge
+     * base (Assistant\Knowledge) and the key's person is someone the knowledge base is for.
+     * Not part of tools(), which the dashboard's assistant shares: it has its own (KnowledgeTool).
+     */
+    private static function knowledge(mixed $user): bool
+    {
+        return Assistant::mayUse($user) && Knowledge::any();
+    }
+
+    public static function instructions(bool $knowledge = false): string
     {
         $own = trim((string) config('nevela.mcp.instructions', ''));
         $app = (string) config('app.name', 'this app');
@@ -47,7 +64,36 @@ final class NevelaServer extends Server
             Records are found with list_records (search, filters, sorting, pages) and read with get_record. Use count_records for "how many".
             Everything you change is in the app's activity log under the person's name. Ask before deleting, and before changing many records at once.
             Some things need the person to confirm it is them; you can't do those, so tell them to do it in the app.
-            TEXT."\n".$own);
+            TEXT
+            .($knowledge ? "\nFor anything the records don't hold (policies, handbooks, price lists, how things are done here), use search_knowledge, and say which document an answer came from." : '')
+            ."\n".$own);
+    }
+
+    private static function knowledgeTool(): ApiTool
+    {
+        return new ApiTool('search_knowledge', 'Search the knowledge base', 'Search the documents staff added to the knowledge base (policies, handbooks, price lists, how things are done here) for passages about a question. '
+            .'It matches keywords, not meaning: use the words the document itself would use, and try other words if nothing comes back.', [
+                'query' => ['type' => 'string', 'description' => 'Words to look for, as the document would put them.'],
+                'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 20, 'description' => 'How many passages, 6 if not given.'],
+            ], ['query'], fn (array $a) => self::searchKnowledge($a));
+    }
+
+    private static function searchKnowledge(array $a): Response
+    {
+        $query = trim(is_string($a['query'] ?? null) ? $a['query'] : '');
+        if ($query === '') {
+            return Response::error('Give the words to look for, as "query".');
+        }
+        if (! self::knowledge(request()->user())) {
+            return Response::error('The knowledge base is for staff.');
+        }
+        $limit = is_numeric($a['limit'] ?? null) ? max(1, min(20, (int) $a['limit'])) : 6;
+        $hits = Knowledge::search(mb_substr($query, 0, 500), $limit);
+        if ($hits === []) {
+            return Response::text('Nothing in the knowledge base matched. Try the words the document would use.');
+        }
+
+        return Response::json(['passages' => array_map(fn (array $hit) => ['document' => $hit['document'], 'text' => $hit['text']], $hits)]);
     }
 
     /** @return list<ApiTool> */

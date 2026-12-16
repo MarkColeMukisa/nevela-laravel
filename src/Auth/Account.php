@@ -63,6 +63,8 @@ final class Account
             'staff' => $staff = self::isStaff($roles, Permissions::hasAll($grants)),
             // Whether the dashboard's assistant is theirs to use: staff, where the app has it on.
             'assistant' => $staff && \Nevela\Laravel\Assistant\Assistant::ready(),
+            // Whether they may connect AI apps to the MCP server: staff, where the app has it on.
+            'mcp' => $staff && \Nevela\Laravel\Mcp\AgentKeys::enabled(),
             'emailVerified' => ($user->email_verified_at ?? null) !== null,
             'twoFactorEnabled' => self::twoFactor($user)?->enabled_at !== null,
             // The key is what is stored; "image" is the small rendition, ready for an <img>.

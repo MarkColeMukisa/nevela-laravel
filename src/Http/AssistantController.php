@@ -111,6 +111,43 @@ final class AssistantController extends Controller
         ));
     }
 
+    /**
+     * POST _nevela/assistant/check: asks the model one tiny question (no tools, nothing of the
+     * app's) and says whether it answered, and if not, which part is wrong: the key, the model
+     * or the connection. These look the same from a chat that just fails.
+     */
+    public function check(Request $request): JsonResponse
+    {
+        $this->allowed($request);
+        $meta = self::meta();
+        if (! Assistant::configured()) {
+            return response()->json(['data' => ['ok' => false, 'reason' => 'NOT_CONFIGURED', 'detail' => Assistant::keyVariable()
+                ? 'No key yet: set '.Assistant::keyVariable()." in the API's .env and restart it."
+                : 'The provider has no key set in config/ai.php.'] + $meta]);
+        }
+        $started = hrtime(true);
+        try {
+            $answer = (new \Nevela\Laravel\Assistant\ModelCheck)->prompt('Reply with OK.', provider: Assistant::provider(), model: Assistant::model(), timeout: 30);
+        } catch (Throwable $e) {
+            [$reason, $detail] = match (true) {
+                $e instanceof \Laravel\Ai\Exceptions\InvalidApiKeyException => ['KEY_REFUSED', 'The provider refused the key. Check '.(Assistant::keyVariable() ?? 'the key').' is right and still active.'],
+                $e instanceof \Laravel\Ai\Exceptions\RateLimitedException => ['RATE_LIMITED', 'The provider says too many requests. The key works; try again in a minute.'],
+                $e instanceof \Laravel\Ai\Exceptions\InsufficientCreditsException => ['NO_CREDITS', 'The key works, but the account has no credits left.'],
+                $e instanceof \Laravel\Ai\Exceptions\ProviderConnectionException => ['UNREACHABLE', "The API couldn't reach the provider. Check the server's internet connection."],
+                $e instanceof \Laravel\Ai\Exceptions\ProviderOverloadedException => ['OVERLOADED', 'The provider is busy. Try again in a moment.'],
+                default => ['FAILED', 'The provider turned it down: '.mb_substr(trim(preg_replace('/\s+/', ' ', $e->getMessage()) ?? ''), 0, 300)],
+            };
+
+            return response()->json(['data' => ['ok' => false, 'reason' => $reason, 'detail' => $detail] + $meta]);
+        }
+
+        return response()->json(['data' => [
+            'ok' => true,
+            'milliseconds' => (int) round((hrtime(true) - $started) / 1e6),
+            'answer' => mb_substr(trim((string) $answer->text), 0, 200),
+        ] + $meta]);
+    }
+
     /** DELETE _nevela/assistant/{conversation} */
     public function destroy(Request $request, string $conversation): JsonResponse
     {
