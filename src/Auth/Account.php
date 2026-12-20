@@ -208,7 +208,7 @@ final class Account
     public static function caller(Request $request): array
     {
         $dashboard = self::fromDashboard($request);
-        $ip = $dashboard ? (string) $request->header('X-Nevela-Ip', '') : '';
+        $ip = $dashboard ? (string) $request->header('X-Nevela-Ip', '') : (self::throughTunnel($request) ?? '');
         $agent = $dashboard ? (string) $request->header('X-Nevela-User-Agent', '') : '';
 
         return [
@@ -245,7 +245,23 @@ final class Account
             return hash_equals($secret, (string) $request->header('X-Nevela-Proxy-Secret', ''));
         }
 
-        return app()->environment('local') && in_array($request->ip(), ['127.0.0.1', '::1'], true);
+        return app()->environment('local') && in_array($request->ip(), ['127.0.0.1', '::1'], true) && self::throughTunnel($request) === null;
+    }
+
+    /**
+     * The visitor's address, for a request a tunnel on this machine carried in from the internet
+     * (php nevela share: cloudflared adds Cf-Connecting-IP to each one). It arrives from 127.0.0.1,
+     * so without this it would pass for the dashboard, and for this computer, which is never blocked.
+     * Only believed of a request from this machine: anything else could send the header itself.
+     */
+    public static function throughTunnel(Request $request): ?string
+    {
+        if (! in_array($request->ip(), ['127.0.0.1', '::1'], true)) {
+            return null;
+        }
+        $visitor = trim((string) $request->header('Cf-Connecting-IP', ''));
+
+        return filter_var($visitor, FILTER_VALIDATE_IP) ? $visitor : null;
     }
 
     /**

@@ -38,7 +38,7 @@ final class Addresses
 
             return filter_var($visitor, FILTER_VALIDATE_IP) ? self::key($visitor) : null;
         }
-        $ip = (string) $request->ip();
+        $ip = Account::throughTunnel($request) ?? (string) $request->ip();
 
         return filter_var($ip, FILTER_VALIDATE_IP) ? self::key($ip) : null;
     }

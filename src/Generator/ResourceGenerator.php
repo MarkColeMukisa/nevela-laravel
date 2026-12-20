@@ -334,7 +334,7 @@ final class ResourceGenerator
 
         // What you type => the artisan command it runs.
         // "update" is what upgrade was called before 0.3.0; it still works.
-        \$nevela = ['resource', 'field', 'adopt', 'blog', 'generate', 'seed', 'user', 'upgrade', 'update', 'dev', 'status', 'version', 'trash', 'digest', 'disposable', 'countries', 'agent-key', 'publish', 'deploy:check', 'resource:remove', 'security'];
+        \$nevela = ['resource', 'field', 'adopt', 'blog', 'generate', 'seed', 'user', 'upgrade', 'update', 'dev', 'share', 'status', 'version', 'trash', 'digest', 'disposable', 'countries', 'agent-key', 'publish', 'deploy:check', 'resource:remove', 'security'];
         \$artisan = ['migrate', 'tinker', 'test', 'serve'];
         if (in_array(\$name, ['--version', '-v', '-V'], true)) {
             \$name = 'version';
@@ -357,6 +357,7 @@ final class ResourceGenerator
               Nevela, from the top of your project.
 
               php nevela dev                   run the API and the dashboard
+              php nevela share                 the API on a public https address, for Telegram, Slack and AI apps
               php nevela status                check versions, migrations, users and the dashboard
               php nevela resource Product --fields="name:string, price:money" --seed
                                                add a resource, create its table, fill it

@@ -5,6 +5,7 @@ namespace Nevela\Laravel\Mcp;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server;
 use Nevela\Laravel\Assistant\Assistant;
+use Nevela\Laravel\Assistant\Instructions;
 use Nevela\Laravel\Assistant\Knowledge;
 use Nevela\Laravel\Nevela;
 use Nevela\Laravel\Support\Descriptor;
@@ -55,7 +56,7 @@ final class NevelaServer extends Server
 
     public static function instructions(bool $knowledge = false): string
     {
-        $own = trim((string) config('nevela.mcp.instructions', ''));
+        $own = Instructions::text();
         $app = (string) config('app.name', 'this app');
 
         return trim(<<<TEXT

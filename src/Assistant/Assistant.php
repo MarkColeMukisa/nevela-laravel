@@ -137,7 +137,7 @@ final class Assistant implements Agent, Conversational, HasTools
 
     public function instructions(): string
     {
-        $own = trim((string) config('nevela.mcp.instructions', ''));
+        $own = Instructions::text();
         $app = (string) config('app.name', 'this app');
         $person = $this->via === null ? $this->conversationParticipant() : $this->person;
         $name = trim((string) ($person->name ?? ''));

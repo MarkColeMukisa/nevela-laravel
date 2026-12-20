@@ -54,6 +54,7 @@ use Nevela\Laravel\Console\PublishCommand;
 use Nevela\Laravel\Console\RemoveResourceCommand;
 use Nevela\Laravel\Console\SeedCommand;
 use Nevela\Laravel\Console\SetupCommand;
+use Nevela\Laravel\Console\ShareCommand;
 use Nevela\Laravel\Console\StatusCommand;
 use Nevela\Laravel\Console\TrashCommand;
 use Nevela\Laravel\Console\UpdateCommand;
@@ -152,7 +153,7 @@ final class NevelaServiceProvider extends ServiceProvider
             $this->publishes([__DIR__.'/../config/nevela.php' => config_path('nevela.php')], 'nevela-config');
             $this->commands([
                 MakeResourceCommand::class, FieldCommand::class, AdoptCommand::class, BlogCommand::class, GenerateCommand::class, SeedCommand::class, UserCommand::class,
-                UpdateCommand::class, DevCommand::class, StatusCommand::class, VersionCommand::class, SetupCommand::class, AgentKeyCommand::class,
+                UpdateCommand::class, DevCommand::class, ShareCommand::class, StatusCommand::class, VersionCommand::class, SetupCommand::class, AgentKeyCommand::class,
                 TrashCommand::class, Console\SecurityCommand::class, DigestCommand::class, DisposableCommand::class, CountriesCommand::class, PruneSessionsCommand::class, PublishCommand::class, DeployCheckCommand::class, RemoveResourceCommand::class, OpenApiCommand::class, Console\PushCommand::class,
             ]);
 
@@ -578,6 +579,11 @@ final class NevelaServiceProvider extends ServiceProvider
             Route::get('_nevela/assistant', [Http\AssistantController::class, 'index'])->name('assistant.index');
             Route::post('_nevela/assistant', [Http\AssistantController::class, 'send'])->middleware('throttle:20,1')->name('assistant.send');
             Route::post('_nevela/assistant/check', [Http\AssistantController::class, 'check'])->middleware('throttle:6,1')->name('assistant.check');
+            // What the assistant and AI agents are told about the business. Before {conversation}, which would take the word for an id.
+            Route::get('_nevela/assistant/instructions', [Http\InstructionsController::class, 'show'])->name('assistant.instructions');
+            Route::put('_nevela/assistant/instructions', [Http\InstructionsController::class, 'update'])->middleware('throttle:10,1')->name('assistant.instructions.update');
+            // A file's text, for a message or the knowledge base: a spreadsheet or a PDF, read on the server. Nothing is kept.
+            Route::put('_nevela/uploads/text', Http\FileTextController::class)->middleware('throttle:30,1')->name('uploads.text');
             // What the assistant knows that isn't in the records: documents staff add, and the search its tool runs.
             Route::get('_nevela/knowledge', [Http\KnowledgeController::class, 'index'])->name('knowledge.index');
             Route::post('_nevela/knowledge', [Http\KnowledgeController::class, 'store'])->name('knowledge.store');

@@ -41,6 +41,9 @@ final class PublicThrottle extends ThrottleRequests
             } elseif (filter_var($visitor, FILTER_VALIDATE_IP)) {
                 $request->server->set('REMOTE_ADDR', $visitor);
             }
+        } elseif (($visitor = Account::throughTunnel($request)) !== null) {
+            // Through php nevela share: each visitor counted as themselves, not all as this computer.
+            $request->server->set('REMOTE_ADDR', $visitor);
         }
 
         return parent::handle($request, $next, $maxAttempts, $decayMinutes, $prefix);
