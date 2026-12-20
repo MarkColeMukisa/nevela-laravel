@@ -18,7 +18,7 @@ use Throwable;
  *
  * The address is new each time. Telegram is pointed at it here, with the bot's own key;
  * Slack's address is set in the Slack app's settings, so it is printed to paste. Nothing in
- * .env changes. Development only: through the tunnel every visitor looks like this computer.
+ * .env changes. Development only: the address is anyone's who has it.
  */
 final class ShareCommand extends Command
 {
@@ -61,16 +61,19 @@ final class ShareCommand extends Command
         // named tunnel set up there would be run instead of a throwaway one.
         $config = storage_path('framework/cache/nevela/cloudflared-empty.yml');
         @mkdir(dirname($config), 0775, true);
-        file_put_contents($config, "# Left empty on purpose: php nevela share runs a quick tunnel, not one from your own settings.\n");
+        file_put_contents($config, "# On purpose: php nevela share runs a quick tunnel, not one from your own settings.\nno-autoupdate: true\n");
 
         $tunnel = new Process([$cloudflared, 'tunnel', '--config', $config, '--no-autoupdate', '--url', "http://127.0.0.1:{$port}"], base_path(), null, null, null);
         $tunnel->start();
-        $this->components->info('Opening a public address for the API…');
+        $this->components->info('Opening a public address for the API');
         $url = null;
         $until = microtime(true) + 45;
+        // All of it so far: the address can arrive split across two reads.
+        $said = '';
         while ($url === null && $tunnel->isRunning() && microtime(true) < $until) {
             usleep(200_000);
-            $url = self::addressIn($tunnel->getIncrementalOutput().$tunnel->getIncrementalErrorOutput());
+            $said .= $tunnel->getIncrementalOutput().$tunnel->getIncrementalErrorOutput();
+            $url = self::addressIn($said);
         }
         if ($url === null) {
             $tunnel->stop(2);
@@ -84,11 +87,14 @@ final class ShareCommand extends Command
         $this->components->twoColumnDetail('MCP server (claude.ai, ChatGPT)', "{$url}/api/mcp");
         $this->tellChatApps($url);
         $this->newLine();
-        $this->line('  <fg=yellow>While this runs, anyone with the address reaches your app, and every visitor looks like this computer to it:</>');
-        $this->line('  <fg=yellow>address blocking and per-address limits can\'t tell them apart. Give it only to the services you are testing.</>');
+        $this->line('  <fg=yellow>While this runs, anyone with the address reaches your app. Give it only to the services you are testing.</>');
         $this->line('  <fg=gray>The address is new each time. Press Ctrl+C to close it.</>');
 
-        $tunnel->wait();
+        // Until Ctrl+C. What cloudflared logs meanwhile isn't kept, so a long session doesn't fill memory with it.
+        while ($tunnel->isRunning()) {
+            usleep(500_000);
+            $tunnel->clearOutput()->clearErrorOutput();
+        }
 
         return self::SUCCESS;
     }
