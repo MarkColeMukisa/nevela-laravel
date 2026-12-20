@@ -2,9 +2,12 @@
 
 namespace Nevela\Laravel\Mcp;
 
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Facade;
+use Laravel\Sanctum\TransientToken;
+use Nevela\Laravel\Activity\Activity;
 use Nevela\Laravel\Auth\Confirmation;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -99,6 +102,52 @@ final class Dispatcher
         }
 
         return ['status' => $response->getStatusCode(), 'body' => self::bodyOf($response)];
+    }
+
+    /**
+     * Run what a tool does as this person, outside any request of theirs: the assistant in a
+     * chat app (Chat\Chat), whose turns run on the queue. As the dashboard's assistant does, on a
+     * request of its own: the person signed in as themselves, the activity log saying "via"
+     * the chat app, and changes for the assistant's switch to allow.
+     *
+     * A queue worker lives on from one job to the next, so all of it is put back afterwards:
+     * the request, the signed-in person, the guard the API's routes chose.
+     *
+     * @template T
+     *
+     * @param  \Closure(): T  $run
+     * @return T
+     */
+    public static function actingAs(object $person, string $via, bool $writes, \Closure $run): mixed
+    {
+        $outer = app('request');
+        $guard = config('auth.defaults.guard');
+        if (method_exists($person, 'withAccessToken') && class_exists(TransientToken::class)) {
+            $person->withAccessToken(new TransientToken); // signed in as themselves, as in the dashboard
+        }
+        $request = Request::create('/', 'POST', server: ['REMOTE_ADDR' => '127.0.0.1']);
+        $request->attributes->set(self::ASSISTANT, ['via' => $via, 'writes' => $writes]);
+        $request->setUserResolver(fn () => $person);
+
+        app()->instance('request', $request);
+        Facade::clearResolvedInstance('request');
+        $auth = app('auth');
+        $auth->forgetGuards();
+        try {
+            foreach (array_unique(['sanctum', (string) $guard]) as $name) {
+                if (is_array(config("auth.guards.{$name}")) && $person instanceof Authenticatable) {
+                    $auth->guard($name)->setUser($person);
+                }
+            }
+
+            return $run();
+        } finally {
+            Activity::flush(); // what it changed, logged now, while it is still them: a worker ends only when it is stopped
+            app()->instance('request', $outer);
+            Facade::clearResolvedInstance('request');
+            $auth->forgetGuards();
+            config(['auth.defaults.guard' => $guard]);
+        }
     }
 
     /** Whether this can be a slug or a record's id in a path. */

@@ -153,7 +153,7 @@ return [
         'key_days' => (int) env('NEVELA_MCP_KEY_DAYS', 90),
         'admin_key_days' => (int) env('NEVELA_MCP_ADMIN_KEY_DAYS', 30),
         'instructions' => env('NEVELA_MCP_INSTRUCTIONS', ''),
-        // The address AI apps connect to, as shown on the dashboard's Connector page. Empty:
+        // The address AI apps connect to, as shown on the dashboard's AI → MCP page. Empty:
         // APP_URL with /api/mcp. Set it when the API is reached from outside on another address.
         'url' => env('NEVELA_MCP_URL', ''),
     ],
@@ -170,6 +170,21 @@ return [
         'provider' => env('NEVELA_ASSISTANT_PROVIDER', 'groq'),
         'model' => env('NEVELA_ASSISTANT_MODEL'),
         'writes' => (bool) env('NEVELA_ASSISTANT_WRITES', true),
+    ],
+
+    /*
+     * The assistant in chat apps (Chat\Chat, built on laravel/converse): staff ask it in Slack
+     * or Telegram once the app's keys are set (SLACK_BOT_TOKEN and SLACK_WEBHOOK_SECRET;
+     * TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME and TELEGRAM_WEBHOOK_SECRET) and they connect
+     * their own chat account under Account → Chat apps. It answers on the queue, so a queue
+     * worker has to be running. "bot" is its name in the address the apps send to
+     * (/converse/assistant/telegram). Only in direct messages unless "channels" is on: a reply
+     * in a channel is read by everyone in it.
+     */
+    'chat' => [
+        'enabled' => (bool) env('NEVELA_CHAT', true),
+        'bot' => env('NEVELA_CHAT_BOT', 'assistant'),
+        'channels' => (bool) env('NEVELA_CHAT_CHANNELS', false),
     ],
 
     /* URL prefix and middleware for generated resource routes (routes/nevela.php). */

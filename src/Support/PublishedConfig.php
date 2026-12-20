@@ -69,6 +69,7 @@ final class PublishedConfig
         'mcp' => '0.51.0',
         'assistant' => '0.53.0',
         'mcp.url' => '0.54.0',
+        'chat' => '0.55.0',
     ];
 
     /**

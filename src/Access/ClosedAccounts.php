@@ -5,8 +5,10 @@ namespace Nevela\Laravel\Access;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Nevela\Laravel\Assistant\Assistant;
 use Nevela\Laravel\Auth\Account;
 use Nevela\Laravel\Auth\Sessions;
+use Nevela\Laravel\Chat\Chat;
 use Nevela\Laravel\Push\Push;
 use Nevela\Laravel\Support\Key;
 use Nevela\Laravel\Support\SchemaFacts;
@@ -190,6 +192,8 @@ final class ClosedAccounts
     {
         $key = (string) $user->getAuthIdentifier();
         DB::transaction(function () use ($user, $key) {
+            // Before revokeTokens, which disconnects its chat accounts: they are how its chat conversations are found.
+            Chat::forget($user);
             Account::revokeTokens($user);
             DB::table('nevela_role_user')->where('user_id', $key)->delete();
             Push::forgetUser($key);
@@ -201,7 +205,7 @@ final class ClosedAccounts
                     DB::table($table)->where('user_id', $key)->delete();
                 }
             }
-            \Nevela\Laravel\Assistant\Assistant::forget($user);
+            Assistant::forget($user);
             $user->delete();
         });
         Access::forget();

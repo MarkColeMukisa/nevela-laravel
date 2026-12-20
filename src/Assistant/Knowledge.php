@@ -2,6 +2,7 @@
 
 namespace Nevela\Laravel\Assistant;
 
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Nevela\Laravel\Support\SchemaFacts;
 
@@ -53,7 +54,7 @@ final class Knowledge
                 'title' => (string) $row->title,
                 'source' => $row->source,
                 'characters' => (int) $row->characters,
-                'createdAt' => $row->created_at === null ? null : \Illuminate\Support\Carbon::parse((string) $row->created_at)->toJSON(),
+                'createdAt' => $row->created_at === null ? null : Carbon::parse((string) $row->created_at)->toJSON(),
             ])
             ->all();
     }

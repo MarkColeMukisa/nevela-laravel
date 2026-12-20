@@ -9,6 +9,7 @@ use Laravel\Ai\Contracts\Approvable;
 use Laravel\Ai\Contracts\Tool;
 use Laravel\Ai\Tools\Request;
 use Nevela\Laravel\Mcp\ApiTool;
+use Nevela\Laravel\Mcp\Dispatcher;
 
 /**
  * One of the MCP server's tools (Mcp\NevelaServer), as the assistant's model is given it.
@@ -22,12 +23,17 @@ use Nevela\Laravel\Mcp\ApiTool;
  * - Anything that changes records waits for the person to approve it in the chat, with what it
  *   will do shown to them. Records hold what other people typed, which can tell a model to do
  *   things; the person's yes is what stands between that and a change.
+ *
+ * In a chat app (Chat\Chat) there is no request of the person's to run in: the turn is on the
+ * queue. There each call runs as the person the chat account is connected to (Dispatcher::
+ * actingAs), and only while they are still staff.
  */
 final class AssistantTool implements Approvable, Tool
 {
     use InteractsWithApprovals;
 
-    public function __construct(private readonly ApiTool $tool) {}
+    /** @param  array{person: ?object, via: string, writes: bool}|null  $chat  In a chat app: who it acts as, which app, and whether changes are allowed */
+    public function __construct(private readonly ApiTool $tool, private readonly ?array $chat = null) {}
 
     public function name(): string
     {
@@ -56,7 +62,15 @@ final class AssistantTool implements Approvable, Tool
                 $arguments[$name] = $decoded;
             }
         }
-        $response = $this->tool->run($arguments);
+        if ($this->chat !== null) {
+            $person = $this->chat['person'];
+            if ($person === null || ! Assistant::mayUse($person)) {
+                return 'Error: this chat account is not connected to a member of staff, so nothing in the app can be looked at or changed from here.';
+            }
+            $response = Dispatcher::actingAs($person, $this->chat['via'], $this->chat['writes'], fn () => $this->tool->run($arguments));
+        } else {
+            $response = $this->tool->run($arguments);
+        }
         $text = (string) $response->content();
 
         return $response->isError() ? "Error: {$text}" : $text;

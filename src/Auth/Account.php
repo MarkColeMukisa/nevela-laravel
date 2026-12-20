@@ -4,6 +4,7 @@ namespace Nevela\Laravel\Auth;
 
 use Illuminate\Auth\Events\Login;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -11,6 +12,8 @@ use Illuminate\Validation\Rules\Password;
 use Nevela\Laravel\Access\Access;
 use Nevela\Laravel\Access\ClosedAccounts;
 use Nevela\Laravel\Access\Permissions;
+use Nevela\Laravel\Assistant\Assistant;
+use Nevela\Laravel\Chat\Chat;
 use Nevela\Laravel\Mcp\AgentKeys;
 use Nevela\Laravel\Media\Uploads;
 use Nevela\Laravel\Models\TwoFactor;
@@ -62,9 +65,10 @@ final class Account
             // Staff or a customer (self::isStaff): which of the app's faces they are given.
             'staff' => $staff = self::isStaff($roles, Permissions::hasAll($grants)),
             // Whether the dashboard's assistant is theirs to use: staff, where the app has it on.
-            'assistant' => $staff && \Nevela\Laravel\Assistant\Assistant::ready(),
+            'assistant' => $staff && Assistant::ready(),
             // Whether they may connect AI apps to the MCP server: staff, where the app has it on.
-            'mcp' => $staff && \Nevela\Laravel\Mcp\AgentKeys::enabled(),
+            'mcp' => $staff && AgentKeys::enabled(),
+            'chat' => $staff && Chat::ready(),
             'emailVerified' => ($user->email_verified_at ?? null) !== null,
             'twoFactorEnabled' => self::twoFactor($user)?->enabled_at !== null,
             // The key is what is stored; "image" is the small rendition, ready for an <img>.
@@ -278,6 +282,10 @@ final class Account
         // AI agents' keys end too, unless kept: whoever is putting an account right would be let back in by one.
         if (! $keepAgentKeys) {
             (clone $tokens)->where('name', 'like', AgentKeys::PREFIX.'%')->delete();
+            // So do chat accounts connected to it (Chat\Chat), which act as it the same way.
+            if ($user instanceof Model) {
+                Chat::unlinkAll($user);
+            }
         }
         // Tokens that belong to no session (from before sessions, or the app's own) are devices too.
         $others = (clone $tokens)->where('name', 'not like', Sessions::TOKEN_PREFIX.'%')

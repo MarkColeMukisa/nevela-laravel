@@ -2,19 +2,22 @@
 
 namespace Nevela\Laravel;
 
-use Illuminate\Foundation\Http\Events\RequestHandled;
-use Illuminate\Contracts\Debug\ExceptionHandler;
-use Illuminate\Contracts\Foundation\CachesConfiguration;
+use Illuminate\Auth\Access\Response as GateResponse;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Contracts\Foundation\CachesConfiguration;
+use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\MigrationsEnded;
 use Illuminate\Database\Events\MigrationsStarted;
 use Illuminate\Foundation\Console\ServeCommand;
-use Illuminate\Auth\Access\Response as GateResponse;
+use Illuminate\Foundation\Http\Events\RequestHandled;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Queue\Events\JobFailed;
+use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
@@ -23,21 +26,24 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
+use Laravel\Converse\Events\AccountLinked;
+use Laravel\Converse\Models\Thread;
 use Laravel\Mcp\Facades\Mcp;
+use Laravel\Mcp\Server\Middleware\AddWwwAuthenticateHeader;
 use Laravel\Sanctum\Sanctum;
 use Nevela\Laravel\Access\Access;
-use Nevela\Laravel\Activity\Activity;
 use Nevela\Laravel\Access\Permissions;
 use Nevela\Laravel\Access\Visibility;
+use Nevela\Laravel\Activity\Activity;
 use Nevela\Laravel\Auth\Account;
 use Nevela\Laravel\Auth\Sessions;
 use Nevela\Laravel\Console\AdoptCommand;
 use Nevela\Laravel\Console\AgentKeyCommand;
 use Nevela\Laravel\Console\BlogCommand;
+use Nevela\Laravel\Console\CountriesCommand;
 use Nevela\Laravel\Console\DeployCheckCommand;
 use Nevela\Laravel\Console\DevCommand;
 use Nevela\Laravel\Console\DigestCommand;
-use Nevela\Laravel\Console\CountriesCommand;
 use Nevela\Laravel\Console\DisposableCommand;
 use Nevela\Laravel\Console\FieldCommand;
 use Nevela\Laravel\Console\GenerateCommand;
@@ -58,11 +64,8 @@ use Nevela\Laravel\Http\Access\DeletedAccountsController;
 use Nevela\Laravel\Http\Access\RolesAreSetUp;
 use Nevela\Laravel\Http\Access\RolesController;
 use Nevela\Laravel\Http\Access\UsersController;
-use Nevela\Laravel\Http\FlareErrors;
-use Nevela\Laravel\Mcp\AgentKeys;
-use Nevela\Laravel\Mcp\NevelaServer;
-use Nevela\Laravel\Mcp\OnlyAgentKeys;
-use Nevela\Laravel\Http\FormsController;
+use Nevela\Laravel\Http\ActionController;
+use Nevela\Laravel\Http\ActivityController;
 use Nevela\Laravel\Http\Auth\AccountController;
 use Nevela\Laravel\Http\Auth\ConfirmController;
 use Nevela\Laravel\Http\Auth\SecurityController;
@@ -70,16 +73,21 @@ use Nevela\Laravel\Http\Auth\SignInAlertController;
 use Nevela\Laravel\Http\Auth\SignInController;
 use Nevela\Laravel\Http\Auth\SocialController;
 use Nevela\Laravel\Http\BlockedAddresses;
+use Nevela\Laravel\Http\FlareErrors;
+use Nevela\Laravel\Http\FormsController;
+use Nevela\Laravel\Http\HistoryController;
+use Nevela\Laravel\Http\NotificationsController;
+use Nevela\Laravel\Http\OpenApiController;
 use Nevela\Laravel\Http\PublicThrottle;
 use Nevela\Laravel\Http\ScannerShield;
 use Nevela\Laravel\Http\TokenController;
-use Nevela\Laravel\Http\ActionController;
-use Nevela\Laravel\Http\HistoryController;
-use Nevela\Laravel\Http\ActivityController;
 use Nevela\Laravel\Http\TrashController;
 use Nevela\Laravel\Http\UploadController;
-use Nevela\Laravel\Http\NotificationsController;
-use Nevela\Laravel\Http\OpenApiController;
+use Nevela\Laravel\Mcp\AgentKeys;
+use Nevela\Laravel\Mcp\Dispatcher;
+use Nevela\Laravel\Mcp\NevelaServer;
+use Nevela\Laravel\Mcp\OAuth;
+use Nevela\Laravel\Mcp\OnlyAgentKeys;
 use Nevela\Laravel\Media\Uploads;
 use Nevela\Laravel\Notices\Conditions;
 use Nevela\Laravel\Notices\Notice;
@@ -110,12 +118,28 @@ final class NevelaServiceProvider extends ServiceProvider
         // A cached config is set again on each request, so this goes in either way.
         $config = $this->app->make('config');
         $config->set('database.connections', SqliteDefaults::apply((array) $config->get('database.connections', []), (array) $config->get('nevela.sqlite', [])));
+
+        // The assistant in chat apps is laravel/converse. Its web chat (pages served by Laravel,
+        // signed in by session) isn't Nevela's: the dashboard has its own. So its routes aren't
+        // made, unless the app published Converse's config to have them.
+        $this->app->booting(function () {
+            if (! file_exists($this->app->configPath('converse.php'))) {
+                $config = $this->app->make('config');
+                $config->set('converse.connections', array_filter((array) $config->get('converse.connections', []), fn ($connection) => ($connection['driver'] ?? null) !== 'web'));
+            }
+        });
     }
 
     public function boot(): void
     {
         // The table that records uploads. It arrives with `php artisan migrate`.
         $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
+
+        // The assistant in Slack and Telegram, once their keys are set (Chat\Chat).
+        $this->app->booted(fn () => Chat\Chat::register());
+        if (class_exists(AccountLinked::class)) {
+            Event::listen(AccountLinked::class, [Chat\Chat::class, 'linked']);
+        }
 
         if ($this->app->runningInConsole()) {
             // `php artisan serve` starts PHP with a short list of environment variables, and
@@ -148,6 +172,10 @@ final class NevelaServiceProvider extends ServiceProvider
                 // The bell's notices, once kept long enough, and whether a newer Nevela is out.
                 $schedule->call(fn () => Notices::prune() + Activity::prune())->dailyAt('03:55')->name('nevela:notifications:prune');
                 $schedule->call(fn () => Conditions::lookUpRelease())->dailyAt('04:10')->name('nevela:releases');
+                // Chat-app conversations idle longer than Converse keeps them (CONVERSE_STORAGE_RETENTION, 60 days).
+                if (class_exists(Thread::class)) {
+                    $schedule->command('model:prune', ['--model' => [Thread::class]])->dailyAt('04:20')->when(fn () => Chat\Chat::ready())->withoutOverlapping();
+                }
                 // The country database, once MaxMind's settings are there: twice a week keeps it inside
                 // GeoLite's 30 days, and an unchanged copy isn't downloaded again.
                 $schedule->command(CountriesCommand::class)->days([1, 4])->at('04:20')->withoutOverlapping()->when(fn () => Geo::canFetch());
@@ -182,6 +210,8 @@ final class NevelaServiceProvider extends ServiceProvider
             });
         }
         $this->app->terminating(fn () => Activity::flush());
+        // A queue worker runs job after job and terminates only when it is stopped: what a job changed is logged when it ends.
+        Event::listen([JobProcessed::class, JobFailed::class], fn () => Activity::flush());
 
         // Records that are fixed once made (a placed order): refused when someone signed in
         // changes or deletes one, or its lines, outside an action. See Support\Fixed.
@@ -241,15 +271,15 @@ final class NevelaServiceProvider extends ServiceProvider
         Route::aliasMiddleware('nevela.throttle', PublicThrottle::class);
         // Before anything else runs, whatever the route: blocked addresses turned away (Http\BlockedAddresses),
         // then scanners (Http\ScannerShield). Each is put in front of the last, so the block runs first.
-        $kernel = $this->app->make(\Illuminate\Contracts\Http\Kernel::class);
+        $kernel = $this->app->make(Kernel::class);
         $kernel->prependMiddleware(ScannerShield::class);
         $kernel->prependMiddleware(BlockedAddresses::class);
 
         // laravel/mcp writes a 401's WWW-Authenticate itself: pointed at our metadata, not Passport's.
         // Here, not with the routes, so it holds when they are cached.
         if (AgentKeys::enabled()) {
-            \Laravel\Mcp\Server\Middleware\AddWwwAuthenticateHeader::resolveResourceMetadataUrlUsing(
-                fn ($request) => \Nevela\Laravel\Mcp\OAuth::ready() ? \Nevela\Laravel\Mcp\OAuth::base($request).'/.well-known/oauth-protected-resource/'.\Nevela\Laravel\Mcp\OAuth::path() : null
+            AddWwwAuthenticateHeader::resolveResourceMetadataUrlUsing(
+                fn ($request) => OAuth::ready() ? OAuth::base($request).'/.well-known/oauth-protected-resource/'.OAuth::path() : null
             );
         }
         if (! $this->app->routesAreCached()) {
@@ -303,7 +333,7 @@ final class NevelaServiceProvider extends ServiceProvider
         RateLimiter::for('nevela-api', function (Request $request) {
             // A tool call's request inside the API (Mcp\Dispatcher): the agent's own request was counted,
             // and a turn's steps are capped, so counting these too would only use the person's allowance twice.
-            if (is_string($request->attributes->get(\Nevela\Laravel\Mcp\Dispatcher::VIA)) || $request->attributes->get(AgentKeys::ATTRIBUTE) === true) {
+            if (is_string($request->attributes->get(Dispatcher::VIA)) || $request->attributes->get(AgentKeys::ATTRIBUTE) === true) {
                 return Limit::none();
             }
             $limits = [];
@@ -331,7 +361,7 @@ final class NevelaServiceProvider extends ServiceProvider
     }
 
     /** A 429 that says when to try again, in words and in Retry-After. */
-    private static function tooMany(Request $request, array $headers): \Illuminate\Http\JsonResponse
+    private static function tooMany(Request $request, array $headers): JsonResponse
     {
         $seconds = max(1, (int) ($headers['Retry-After'] ?? 60));
 
@@ -553,6 +583,10 @@ final class NevelaServiceProvider extends ServiceProvider
             Route::post('_nevela/knowledge', [Http\KnowledgeController::class, 'store'])->name('knowledge.store');
             Route::get('_nevela/knowledge/search', [Http\KnowledgeController::class, 'search'])->name('knowledge.search');
             Route::delete('_nevela/knowledge/{id}', [Http\KnowledgeController::class, 'destroy'])->whereNumber('id')->name('knowledge.destroy');
+            // The assistant in chat apps: which are set up, and connecting your own account to each.
+            Route::get('_nevela/chat', [Http\ChatController::class, 'index'])->name('chat.index');
+            Route::post('_nevela/chat/{app}/code', [Http\ChatController::class, 'code'])->where('app', '[a-z]+')->middleware('throttle:10,1')->name('chat.code');
+            Route::delete('_nevela/chat/{app}', [Http\ChatController::class, 'destroy'])->where('app', '[a-z]+')->name('chat.destroy');
             Route::get('_nevela/assistant/{conversation}', [Http\AssistantController::class, 'show'])->where('conversation', '[A-Za-z0-9-]{1,36}')->name('assistant.show');
             Route::post('_nevela/assistant/{conversation}/decide', [Http\AssistantController::class, 'decide'])->where('conversation', '[A-Za-z0-9-]{1,36}')->middleware('throttle:20,1')->name('assistant.decide');
             Route::delete('_nevela/assistant/{conversation}', [Http\AssistantController::class, 'destroy'])->where('conversation', '[A-Za-z0-9-]{1,36}')->name('assistant.destroy');
