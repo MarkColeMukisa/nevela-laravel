@@ -30,7 +30,10 @@ final class OnlyConnectedStaff
         $app = Chat::label($event->thread()->connection());
 
         $refusal = match (true) {
-            $person === null => "To ask me here, connect your {$app} account to ".config('app.name').' first: open '.Web::urlFor(true, '/dashboard/account/chat')." and press Connect next to {$app}.",
+            // An app without a dashboard (a mobile app alone) connects from the phone's More → Chat apps.
+            $person === null => "To ask me here, connect your {$app} account to ".config('app.name').' first: '
+                .(Web::exists() ? 'open '.Web::urlFor(true, '/dashboard/account/chat') : 'open the app on your phone, go to More → Chat apps,')
+                ." and press Connect next to {$app}.",
             ! Assistant::mayUse($person) => 'The assistant is for staff.',
             ! Assistant::configured() => "The assistant isn't set up yet: its model needs a key".(Assistant::keyVariable() ? ' ('.Assistant::keyVariable().')' : '').'.',
             ! $event->isDirectMessage() && ! Chat::channels() => 'I answer in direct messages, so what I find in '.config('app.name').' stays between us. Send me a direct message.',
