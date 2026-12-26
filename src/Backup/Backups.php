@@ -350,15 +350,45 @@ final class Backups
         END $$;
 
         SQL);
+        $copy = self::forThisServer($from);
         try {
             self::run([
-                self::find('psql'), '--quiet', '--no-psqlrc', '--single-transaction', '--set=ON_ERROR_STOP=1', "--file={$drop}", "--file={$from}",
+                self::find('psql'), '--quiet', '--no-psqlrc', '--single-transaction', '--set=ON_ERROR_STOP=1', "--file={$drop}", "--file={$copy}",
                 ...self::postgresTarget($c),
-            ], self::postgresEnv($c));
+            ], self::postgresEnv($c) + ['PGOPTIONS' => '-c client_min_messages=warning']);
         } finally {
             @unlink($drop);
+            @unlink($copy);
         }
         DB::reconnect();
+    }
+
+    /**
+     * The dump without the settings a server older than the pg_dump that made it doesn't know.
+     * pg_dump 17 and later write SET transaction_timeout = 0 (the default) in every dump's
+     * header, and Postgres 16 and earlier refuse it. Only the header is looked at.
+     */
+    private static function forThisServer(string $dump): string
+    {
+        $copy = self::temp();
+        $in = fopen($dump, 'rb');
+        $out = fopen($copy, 'wb');
+        if ($in === false || $out === false) {
+            throw new BackupFailed("Couldn't read the unpacked backup.");
+        }
+        try {
+            for ($line = 0; $line < 64 && ($text = fgets($in)) !== false; $line++) {
+                if (preg_match('/^SET transaction_timeout = \d+;\R?$/', $text) !== 1) {
+                    fwrite($out, $text);
+                }
+            }
+            stream_copy_to_stream($in, $out);
+        } finally {
+            fclose($in);
+            fclose($out);
+        }
+
+        return $copy;
     }
 
     /** @return list<string> */
