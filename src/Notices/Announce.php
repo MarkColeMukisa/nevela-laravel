@@ -87,6 +87,42 @@ final class Announce
         Notices::send($user, new Notice($title, body: $body, url: $url, tone: $tone, kind: 'account.security'));
     }
 
+    /** The night's backup didn't happen: every administrator is told, since nothing else would say so. */
+    public static function backupFailed(string $why): void
+    {
+        Notices::toAdmins(new Notice(
+            "Last night's backup failed",
+            body: $why,
+            url: '/dashboard/backups',
+            tone: 'danger',
+            kind: 'backup.failed',
+            group: 'backup.failed',
+        ));
+    }
+
+    /** Someone downloaded a backup: a copy of everything left the server, so the other administrators hear of it. */
+    public static function backupDownloaded(string $name, mixed $by): void
+    {
+        Notices::toAdmins(new Notice(
+            ($by->name ?? 'An administrator').' downloaded a backup',
+            body: $name,
+            url: '/dashboard/backups',
+            kind: 'backup.downloaded',
+        ));
+    }
+
+    /** A backup was put back: every administrator is told, with the one to undo it by. */
+    public static function backupRestored(string $name, string $safety, mixed $by): void
+    {
+        Notices::toAdmins(new Notice(
+            ($by === null ? 'The database was restored' : ($by->name ?? 'An administrator').' restored the database').' from a backup',
+            body: "From {$name}. The database as it was just before is in {$safety}.",
+            url: '/dashboard/backups',
+            tone: 'warning',
+            kind: 'backup.restored',
+        ));
+    }
+
     /**
      * The night's clear-out of the trash removed records for good.
      *

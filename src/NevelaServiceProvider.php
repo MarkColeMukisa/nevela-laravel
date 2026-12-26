@@ -153,7 +153,7 @@ final class NevelaServiceProvider extends ServiceProvider
             $this->publishes([__DIR__.'/../config/nevela.php' => config_path('nevela.php')], 'nevela-config');
             $this->commands([
                 MakeResourceCommand::class, FieldCommand::class, AdoptCommand::class, BlogCommand::class, GenerateCommand::class, SeedCommand::class, UserCommand::class,
-                UpdateCommand::class, DevCommand::class, ShareCommand::class, StatusCommand::class, VersionCommand::class, SetupCommand::class, AgentKeyCommand::class,
+                UpdateCommand::class, DevCommand::class, ShareCommand::class, Console\BackupCommand::class, Console\BackupRestoreCommand::class, StatusCommand::class, VersionCommand::class, SetupCommand::class, AgentKeyCommand::class,
                 TrashCommand::class, Console\SecurityCommand::class, DigestCommand::class, DisposableCommand::class, CountriesCommand::class, PruneSessionsCommand::class, PublishCommand::class, DeployCheckCommand::class, RemoveResourceCommand::class, OpenApiCommand::class, Console\PushCommand::class,
             ]);
 
@@ -161,6 +161,10 @@ final class NevelaServiceProvider extends ServiceProvider
             // scheduler is running (Laravel's one cron line). Where it isn't, the same thing
             // happens whenever someone opens the trash.
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
+                // A copy of the database each night, before the trash is emptied (nevela.backups).
+                if (\Nevela\Laravel\Backup\Backups::scheduled()) {
+                    $schedule->command(Console\BackupCommand::class, ['--scheduled'])->dailyAt(\Nevela\Laravel\Backup\Backups::at())->withoutOverlapping(120);
+                }
                 $schedule->command(TrashCommand::class)->dailyAt('03:40')->withoutOverlapping();
                 // The notices to the owner that were held back in a busy hour, as one email.
                 $schedule->command(DigestCommand::class)->hourly()->withoutOverlapping();
@@ -519,6 +523,14 @@ final class NevelaServiceProvider extends ServiceProvider
             Route::delete('_nevela/push-tokens/{token}', [Http\PushTokenController::class, 'destroy'])->name('push-tokens.destroy');
             // A record's history: each action done to it, for whoever may see the record.
             Route::get('_nevela/history/{slug}/{id}', [HistoryController::class, 'show'])->name('history.show');
+
+            // Backups of the whole database: administrators only.
+            Route::get('_nevela/backups', [Http\BackupsController::class, 'index'])->name('backups.index');
+            Route::post('_nevela/backups', [Http\BackupsController::class, 'store'])->middleware('throttle:6,1')->name('backups.store');
+            Route::post('_nevela/backups/{name}/download', [Http\BackupsController::class, 'ticket'])->middleware('throttle:10,1')->name('backups.download');
+            Route::get('_nevela/backups/{name}/file', [Http\BackupsController::class, 'file'])->name('backups.file');
+            Route::post('_nevela/backups/{name}/restore', [Http\BackupsController::class, 'restore'])->middleware('throttle:3,1')->name('backups.restore');
+            Route::delete('_nevela/backups/{name}', [Http\BackupsController::class, 'destroy'])->middleware('throttle:10,1')->name('backups.destroy');
 
             Route::get('_nevela/trash', [TrashController::class, 'index'])->name('trash.index');
             Route::get('_nevela/trash/_status', [TrashController::class, 'status'])->name('trash.status');

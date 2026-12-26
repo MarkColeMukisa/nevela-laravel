@@ -52,6 +52,7 @@ final class DeployCheckCommand extends Command
         $this->migrations();
         $this->cache();
         $this->scheduler();
+        $this->backups($production);
         $this->queue();
         $this->mail($production);
 
@@ -151,6 +152,24 @@ final class DeployCheckCommand extends Command
             ($ago === null ? 'no sign of it' : 'last ran '.intdiv($ago, 60).' min ago').
                 '. It removes the trash and ended sign-ins each night and sends the hourly digest. '.self::howToRunTheScheduler().' (It leaves a sign every 5 minutes.)',
         );
+    }
+
+    /** Whether last night's backup can be made: the database's tools, and a disk that outlives a deploy. */
+    private function backups(bool $production): void
+    {
+        $problem = \Nevela\Laravel\Backup\Backups::problem();
+        $latest = $problem === null ? (\Nevela\Laravel\Backup\Backups::all()[0] ?? null) : null;
+        $this->check(
+            'Backups',
+            $problem === null,
+            (\Nevela\Laravel\Backup\Backups::scheduled() ? 'each night at '.\Nevela\Laravel\Backup\Backups::at() : 'not scheduled (NEVELA_BACKUP_SCHEDULE=false)').
+                ', on the '.\Nevela\Laravel\Backup\Backups::diskName().' disk'.($latest ? ', latest '.$latest['name'] : ', none yet'),
+            (string) $problem,
+        );
+        $driver = config('filesystems.disks.'.\Nevela\Laravel\Backup\Backups::diskName().'.driver');
+        if ($production && $problem === null && $driver === 'local') {
+            $this->note('', 'Kept on this server\'s own disk. Where the disk is replaced at each deploy (containers, Laravel Cloud), set NEVELA_BACKUP_DISK to an S3 or R2 disk.');
+        }
     }
 
     /**

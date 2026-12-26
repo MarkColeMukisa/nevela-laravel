@@ -334,7 +334,7 @@ final class ResourceGenerator
 
         // What you type => the artisan command it runs.
         // "update" is what upgrade was called before 0.3.0; it still works.
-        \$nevela = ['resource', 'field', 'adopt', 'blog', 'generate', 'seed', 'user', 'upgrade', 'update', 'dev', 'share', 'status', 'version', 'trash', 'digest', 'disposable', 'countries', 'agent-key', 'publish', 'deploy:check', 'resource:remove', 'security'];
+        \$nevela = ['resource', 'field', 'adopt', 'blog', 'generate', 'seed', 'user', 'upgrade', 'update', 'dev', 'share', 'status', 'version', 'trash', 'digest', 'disposable', 'countries', 'agent-key', 'publish', 'deploy:check', 'resource:remove', 'security', 'backup', 'backup:restore'];
         \$artisan = ['migrate', 'tinker', 'test', 'serve'];
         if (in_array(\$name, ['--version', '-v', '-V'], true)) {
             \$name = 'version';
@@ -370,6 +370,8 @@ final class ResourceGenerator
               php nevela seed Product          fill a resource with records
               php nevela user                  create someone who can sign in
               php nevela trash                 remove deleted records whose time in the trash is up
+              php nevela backup                back up the database now (--list shows the backups)
+              php nevela backup:restore <name> put a backup back (a backup of now is made first)
               php nevela disposable            fetch the current list of throwaway email domains
               php nevela countries             fetch the country database for the sign-in checks
               php nevela agent-key you@example.com --name=Claude

@@ -406,6 +406,29 @@ return [
     ],
 
     /*
+    | Backups: a gzipped copy of the whole database, made each night at `at` by the scheduler,
+    | and on demand by `php nevela backup` or the dashboard's Backups page (administrators).
+    |
+    | disk      The Laravel disk they are kept on. "local" is this server's storage/app/private:
+    |           fine on a server of your own, lost on a host whose disk is replaced at each
+    |           deploy (containers, Laravel Cloud). Point it at an S3 or R2 disk there.
+    | keep      How many are kept; the oldest goes when there is one more.
+    | binaries  The folder pg_dump and psql (Postgres) or mysqldump and mysql are in, when
+    |           they aren't on the PATH. SQLite needs neither.
+    | restore_from_dashboard  Off: a backup is put back only on the server, with
+    |           `php nevela backup:restore`.
+    */
+    'backups' => [
+        'disk' => env('NEVELA_BACKUP_DISK', 'local'),
+        'folder' => env('NEVELA_BACKUP_FOLDER', 'nevela-backups'),
+        'keep' => (int) env('NEVELA_BACKUP_KEEP', 14),
+        'schedule' => env('NEVELA_BACKUP_SCHEDULE', true),
+        'at' => env('NEVELA_BACKUP_AT', '03:30'),
+        'binaries' => env('NEVELA_BACKUP_BINARIES'),
+        'restore_from_dashboard' => env('NEVELA_BACKUP_RESTORE', true),
+    ],
+
+    /*
     | Forms anyone can send: a resource's "public" create, with "protect" or "confirm".
     |
     | turnstile   Cloudflare's robot check. The secret key is this app's alone; the site key

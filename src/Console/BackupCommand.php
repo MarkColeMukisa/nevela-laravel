@@ -1,0 +1,70 @@
+<?php
+
+namespace Nevela\Laravel\Console;
+
+use Illuminate\Console\Command;
+use Nevela\Laravel\Backup\BackupFailed;
+use Nevela\Laravel\Backup\Backups;
+use Nevela\Laravel\Notices\Announce;
+
+/**
+ * php nevela backup: a copy of the whole database, now. --list shows the ones there are.
+ * The scheduler runs it each night with --scheduled, and tells the administrators when it fails.
+ */
+final class BackupCommand extends Command
+{
+    protected $signature = 'nevela:backup
+        {--list : Show the backups there are, instead of making one}
+        {--scheduled : Made by the scheduler (the name says so, and a failure is told to the administrators)}';
+
+    protected $description = 'Back up the database now: a gzipped copy on the backups disk (nevela.backups)';
+
+    public function handle(): int
+    {
+        if ($this->option('list')) {
+            return $this->list();
+        }
+
+        $scheduled = (bool) $this->option('scheduled');
+        try {
+            $made = Backups::make($scheduled ? 'scheduled' : 'cli');
+        } catch (BackupFailed $e) {
+            $this->components->error($e->getMessage());
+            if ($scheduled) {
+                Announce::backupFailed($e->getMessage());
+            }
+
+            return self::FAILURE;
+        }
+
+        $this->components->info("Backed up to {$made['name']} (".self::size($made['size']).') on the '.Backups::diskName().' disk. Keeping the latest '.Backups::keep().'.');
+
+        return self::SUCCESS;
+    }
+
+    private function list(): int
+    {
+        $all = Backups::all();
+        if ($all === []) {
+            $this->components->info('No backups yet. Make one with: php nevela backup');
+
+            return self::SUCCESS;
+        }
+        $this->table(['Name', 'Size', 'Made'], array_map(fn (array $b) => [$b['name'], self::size($b['size']), $b['createdAt']], $all));
+        $this->line('  On the '.Backups::diskName().' disk, in '.Backups::folder().'/. Put one back with: php nevela backup:restore <name>');
+
+        return self::SUCCESS;
+    }
+
+    public static function size(int $bytes): string
+    {
+        foreach (['B', 'KB', 'MB', 'GB'] as $unit) {
+            if ($bytes < 1024 || $unit === 'GB') {
+                return ($unit === 'B' ? $bytes : number_format($bytes, 1))." {$unit}";
+            }
+            $bytes /= 1024;
+        }
+
+        return "{$bytes} B";
+    }
+}
