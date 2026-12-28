@@ -162,8 +162,12 @@ final class NevelaServiceProvider extends ServiceProvider
             // happens whenever someone opens the trash.
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
                 // A copy of the database each night, before the trash is emptied (nevela.backups).
+                // When is set on the Backups page (Backup\Schedule): asked each minute, so a run missed
+                // while the server was down is made once it is back.
                 if (\Nevela\Laravel\Backup\Backups::scheduled()) {
-                    $schedule->command(Console\BackupCommand::class, ['--scheduled'])->dailyAt(\Nevela\Laravel\Backup\Backups::at())->withoutOverlapping(120);
+                    $schedule->command(Console\BackupCommand::class, ['--scheduled'])->everyMinute()
+                        ->when(fn () => \Nevela\Laravel\Backup\Schedule::due())
+                        ->withoutOverlapping(120)->runInBackground();
                 }
                 $schedule->command(TrashCommand::class)->dailyAt('03:40')->withoutOverlapping();
                 // The notices to the owner that were held back in a busy hour, as one email.
@@ -527,6 +531,7 @@ final class NevelaServiceProvider extends ServiceProvider
             // Backups of the whole database: administrators only.
             Route::get('_nevela/backups', [Http\BackupsController::class, 'index'])->name('backups.index');
             Route::post('_nevela/backups', [Http\BackupsController::class, 'store'])->middleware('throttle:6,1')->name('backups.store');
+            Route::put('_nevela/backups/schedule', [Http\BackupsController::class, 'schedule'])->middleware('throttle:10,1')->name('backups.schedule');
             Route::post('_nevela/backups/{name}/download', [Http\BackupsController::class, 'ticket'])->middleware('throttle:10,1')->name('backups.download');
             Route::get('_nevela/backups/{name}/file', [Http\BackupsController::class, 'file'])->name('backups.file');
             Route::post('_nevela/backups/{name}/restore', [Http\BackupsController::class, 'restore'])->middleware('throttle:3,1')->name('backups.restore');

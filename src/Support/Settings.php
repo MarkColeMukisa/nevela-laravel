@@ -49,6 +49,12 @@ final class Settings
         });
     }
 
+    /** Read it from the table again next time: after the table was changed some other way, such as a restore. */
+    public static function forget(string $key): void
+    {
+        Cache::forget(self::CACHE.$key);
+    }
+
     /** Set a value, or clear it with null, as the person who changed it. */
     public static function put(string $key, ?string $value, mixed $by = null): void
     {

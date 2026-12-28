@@ -162,10 +162,14 @@ final class DeployCheckCommand extends Command
         $this->check(
             'Backups',
             $problem === null,
-            (\Nevela\Laravel\Backup\Backups::scheduled() ? 'each night at '.\Nevela\Laravel\Backup\Backups::at() : 'not scheduled (NEVELA_BACKUP_SCHEDULE=false)').
+            'automatic '.\Nevela\Laravel\Backup\Schedule::describe(\Nevela\Laravel\Backup\Schedule::current()).
                 ', on the '.\Nevela\Laravel\Backup\Backups::diskName().' disk'.($latest ? ', latest '.$latest['name'] : ', none yet'),
             (string) $problem,
         );
+        $last = \Nevela\Laravel\Backup\Schedule::last();
+        if ($last !== null && ! $last['ok']) {
+            $this->note('', 'The last scheduled backup failed: '.$last['error']);
+        }
         $driver = config('filesystems.disks.'.\Nevela\Laravel\Backup\Backups::diskName().'.driver');
         if ($production && $problem === null && $driver === 'local') {
             $this->note('', 'Kept on this server\'s own disk. Where the disk is replaced at each deploy (containers, Laravel Cloud), set NEVELA_BACKUP_DISK to an S3 or R2 disk.');

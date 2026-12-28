@@ -10,6 +10,7 @@ use Nevela\Laravel\Access\Access;
 use Nevela\Laravel\Access\Visibility;
 use Nevela\Laravel\Activity\Activity;
 use Nevela\Laravel\Auth\Account;
+use Nevela\Laravel\Backup\Schedule;
 use Nevela\Laravel\Support\Descriptor;
 
 /**
@@ -91,12 +92,32 @@ final class Announce
     public static function backupFailed(string $why): void
     {
         Notices::toAdmins(new Notice(
-            "Last night's backup failed",
+            'The scheduled backup failed',
             body: $why,
             url: '/dashboard/backups',
             tone: 'danger',
             kind: 'backup.failed',
             group: 'backup.failed',
+        ));
+    }
+
+    /**
+     * Someone changed when backups are made, or how many are kept. Turning them off, or keeping
+     * fewer, is a warning: it is also what someone covering their tracks would do.
+     *
+     * @param  array{enabled: bool, keep: int}  $before
+     * @param  array{enabled: bool, keep: int}  $after
+     */
+    public static function backupScheduleChanged(array $before, array $after, mixed $by): void
+    {
+        $who = $by->name ?? 'An administrator';
+        $off = $before['enabled'] && ! $after['enabled'];
+        Notices::toAdmins(new Notice(
+            $off ? "{$who} turned off automatic backups" : "{$who} changed the backup schedule",
+            body: 'Was '.Schedule::describe($before).'. Now '.Schedule::describe($after).'.',
+            url: '/dashboard/backups',
+            tone: $off || $after['keep'] < $before['keep'] ? 'warning' : 'info',
+            kind: 'backup.schedule',
         ));
     }
 

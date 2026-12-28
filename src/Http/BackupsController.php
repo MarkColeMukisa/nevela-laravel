@@ -5,12 +5,17 @@ namespace Nevela\Laravel\Http;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Nevela\Laravel\Access\Access;
 use Nevela\Laravel\Auth\Challenges;
 use Nevela\Laravel\Auth\Confirmation;
 use Nevela\Laravel\Backup\BackupFailed;
 use Nevela\Laravel\Backup\Backups;
+use Nevela\Laravel\Backup\Schedule;
+use Nevela\Laravel\Console\DeployCheckCommand;
 use Nevela\Laravel\Notices\Announce;
+use Nevela\Laravel\Support\Settings;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -41,7 +46,60 @@ final class BackupsController extends Controller
             'driver' => Backups::driver(),
             'problem' => $problem,
             'mayRestore' => Backups::restoreFromDashboard(),
+            'automatic' => $this->automatic(),
         ]);
+    }
+
+    /**
+     * PUT _nevela/backups/schedule: when the automatic backup is made, and how many are kept.
+     * Asks the administrator to confirm it's them, and tells the others: turning it off, or
+     * keeping fewer, is what someone covering their tracks would do.
+     */
+    public function schedule(Request $request): JsonResponse
+    {
+        $this->allowed($request);
+        abort_unless(Settings::ready(), 503, 'Run php nevela migrate first: the table the schedule is kept in is missing.');
+        $plan = Schedule::validated($request->only(['enabled', 'frequency', 'time', 'weekday', 'day', 'keep']));
+        Confirmation::requireForRequest($request);
+        $before = Schedule::current();
+        Schedule::save($plan, $request->user());
+        if ($plan !== $before) {
+            Announce::backupScheduleChanged($before, $plan, $request->user());
+        }
+
+        return response()->json(['automatic' => $this->automatic()]);
+    }
+
+    /** @return array<string, mixed> The plan, when it next runs, and how the last scheduled run went. */
+    private function automatic(): array
+    {
+        $plan = Schedule::current();
+        $next = Schedule::nextRun();
+        $row = Settings::ready() ? Settings::row(Schedule::KEY) : ['updatedAt' => null, 'updatedBy' => null];
+        $by = null;
+        if ($row['updatedBy'] !== null) {
+            $model = config('auth.providers.users.model');
+            $person = is_string($model) && class_exists($model) ? $model::query()->find($row['updatedBy']) : null;
+            $by = $person?->name ?? $person?->email ?? null;
+        }
+
+        $ran = Cache::get(DeployCheckCommand::HEARTBEAT);
+
+        return $plan + [
+            'timezone' => (string) config('app.timezone', 'UTC'),
+            'now' => now()->toIso8601String(),
+            'nextRun' => $next?->toIso8601String(),
+            // Waiting for the scheduler: none has been made since the latest time the plan names.
+            'due' => $plan['enabled'] && Schedule::due(),
+            // When the scheduler last ran (each five minutes), or null if never: without it, nothing is automatic.
+            'schedulerRanAt' => is_int($ran) ? Carbon::createFromTimestamp($ran)->toIso8601String() : null,
+            'last' => Schedule::last(),
+            'saved' => Schedule::saved(),
+            'updatedAt' => $row['updatedAt'],
+            'updatedBy' => $by,
+            'mayChange' => Settings::ready(),
+            'maxKeep' => Schedule::MAX_KEEP,
+        ];
     }
 
     /** POST _nevela/backups: one now. */
