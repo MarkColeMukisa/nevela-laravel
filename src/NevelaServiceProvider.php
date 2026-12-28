@@ -161,7 +161,7 @@ final class NevelaServiceProvider extends ServiceProvider
             // scheduler is running (Laravel's one cron line). Where it isn't, the same thing
             // happens whenever someone opens the trash.
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule) {
-                // A copy of the database each night, before the trash is emptied (nevela.backups).
+                // A copy of the database on its schedule (nevela.backups).
                 // When is set on the Backups page (Backup\Schedule): asked each minute, so a run missed
                 // while the server was down is made once it is back.
                 if (\Nevela\Laravel\Backup\Backups::scheduled()) {

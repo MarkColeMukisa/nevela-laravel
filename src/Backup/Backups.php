@@ -16,7 +16,7 @@ use Symfony\Component\Process\Process;
 use Throwable;
 
 /**
- * Copies of the whole database, kept on a Laravel disk (nevela.backups): made each night by
+ * Copies of the whole database, kept on a Laravel disk (nevela.backups): made on its schedule by
  * the scheduler, on demand by `php nevela backup` or the dashboard's Backups page, and put
  * back by `php nevela backup:restore` or that page.
  *
