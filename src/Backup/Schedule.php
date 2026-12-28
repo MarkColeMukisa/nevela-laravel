@@ -66,7 +66,8 @@ final class Schedule
             'time' => preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $time) === 1 ? $time : '03:30',
             'weekday' => 0,
             'day' => 1,
-            'keep' => min(self::MAX_KEEP, max(1, (int) config('nevela.backups.keep', 14))),
+            // As the server says, even above MAX_KEEP: only a plan saved on the page is held to that.
+            'keep' => max(1, (int) config('nevela.backups.keep', 14)),
         ];
     }
 
@@ -277,7 +278,9 @@ final class Schedule
     private static function read(string $key): mixed
     {
         try {
-            $value = Settings::ready() ? Settings::get($key) : Cache::get('nevela:'.$key);
+            // While there is no table (a restore of a backup from before it, until the next
+            // migrate), and after, until the value is saved to it, it is in the cache.
+            $value = (Settings::ready() ? Settings::get($key) : null) ?? Cache::get('nevela:'.$key);
         } catch (Throwable) {
             return null;
         }

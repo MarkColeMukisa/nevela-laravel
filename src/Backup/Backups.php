@@ -200,7 +200,8 @@ final class Backups
             if ($isSqlite !== ($driver === 'sqlite')) {
                 throw new BackupFailed($isSqlite ? "{$name} is a copy of a SQLite database, and this one is {$driver}." : "{$name} is a copy of a {$driver} database's SQL, and this one is SQLite.");
             }
-            $safety = self::makeUnlocked('before-restore')['name'];
+            // The one being put back is kept even if it is the oldest: the safety copy mustn't push it out.
+            $safety = self::makeUnlocked('before-restore', $name)['name'];
             $schedule = self::scheduleRows();
 
             $raw = self::temp();
@@ -241,11 +242,11 @@ final class Backups
     }
 
     /** Keep the newest `keep()`, and never `$just`, the one that was just made. Returns how many went. */
-    public static function prune(?string $just = null): int
+    public static function prune(?string $just = null, ?string $also = null): int
     {
         $removed = 0;
         foreach (array_slice(self::all(), self::keep()) as $old) {
-            if ($old['name'] !== $just) {
+            if ($old['name'] !== $just && $old['name'] !== $also) {
                 self::disk()->delete(self::path($old['name']));
                 $removed++;
             }
@@ -255,7 +256,7 @@ final class Backups
     }
 
     /** @return array{name: string, size: int, createdAt: string, reason: string, kind: string} */
-    private static function makeUnlocked(string $reason): array
+    private static function makeUnlocked(string $reason, ?string $keepToo = null): array
     {
         if (! in_array($reason, self::REASONS, true)) {
             throw new BackupFailed("A backup's reason is one of: ".implode(', ', self::REASONS).'.');
@@ -302,7 +303,7 @@ final class Backups
             @unlink($raw);
             @unlink($packed);
         }
-        self::prune($name);
+        self::prune($name, $keepToo);
 
         return self::describe($name);
     }
@@ -312,29 +313,36 @@ final class Backups
      * table back, nevela_settings too: without this, putting back an old backup would quietly
      * bring back the schedule it had, which might be off, or keep fewer.
      *
-     * @return list<array<string, mixed>>|null Null when there is no settings table.
+     * @return list<array<string, mixed>>
      */
-    private static function scheduleRows(): ?array
+    private static function scheduleRows(): array
     {
         if (! Settings::ready()) {
-            return null;
+            $rows = [];
+            foreach ([Schedule::KEY, Schedule::LAST] as $key) {
+                if (is_string($value = Cache::get('nevela:'.$key))) {
+                    $rows[] = ['key' => $key, 'value' => $value, 'updated_by' => null, 'updated_at' => now()];
+                }
+            }
+
+            return $rows;
         }
 
         return DB::table(Settings::TABLE)->whereIn('key', [Schedule::KEY, Schedule::LAST])->get()->map(fn ($row) => (array) $row)->all();
     }
 
-    /** @param  list<array<string, mixed>>|null  $rows */
-    private static function keepSchedule(?array $rows): void
+    /** @param  list<array<string, mixed>>  $rows */
+    private static function keepSchedule(array $rows): void
     {
         // The restored database may be from before the table, and "it's there" is remembered.
         SchemaFacts::forget();
         $keys = [Schedule::KEY, Schedule::LAST];
         if (Settings::ready()) {
             DB::table(Settings::TABLE)->whereIn('key', $keys)->delete();
-            if ($rows !== null && $rows !== []) {
+            if ($rows !== []) {
                 DB::table(Settings::TABLE)->insert($rows);
             }
-        } elseif ($rows !== null) {
+        } else {
             // No table to put them in until the next migrate: kept where Schedule reads them meanwhile.
             foreach ($rows as $row) {
                 Cache::forever('nevela:'.$row['key'], $row['value']);
