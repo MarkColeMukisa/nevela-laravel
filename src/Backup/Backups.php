@@ -317,18 +317,17 @@ final class Backups
      */
     private static function scheduleRows(): array
     {
-        if (! Settings::ready()) {
-            $rows = [];
-            foreach ([Schedule::KEY, Schedule::LAST] as $key) {
-                if (is_string($value = Cache::get('nevela:'.$key))) {
-                    $rows[] = ['key' => $key, 'value' => $value, 'updated_by' => null, 'updated_at' => now()];
-                }
+        $rows = Settings::ready()
+            ? DB::table(Settings::TABLE)->whereIn('key', [Schedule::KEY, Schedule::LAST])->get()->map(fn ($row) => (array) $row)->keyBy('key')->all()
+            : [];
+        // Kept in the cache by an earlier restore, before the table was there: still the schedule.
+        foreach ([Schedule::KEY, Schedule::LAST] as $key) {
+            if (! isset($rows[$key]) && is_string($value = Cache::get('nevela:'.$key))) {
+                $rows[$key] = ['key' => $key, 'value' => $value, 'updated_by' => null, 'updated_at' => now()];
             }
-
-            return $rows;
         }
 
-        return DB::table(Settings::TABLE)->whereIn('key', [Schedule::KEY, Schedule::LAST])->get()->map(fn ($row) => (array) $row)->all();
+        return array_values($rows);
     }
 
     /** @param  list<array<string, mixed>>  $rows */

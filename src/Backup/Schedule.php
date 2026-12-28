@@ -150,38 +150,54 @@ final class Schedule
     public static function previous(array $plan, ?Carbon $now = null): Carbon
     {
         $now = ($now ?? now())->copy()->setTimezone(config('app.timezone', 'UTC'));
-        [$hour, $minute] = array_map('intval', explode(':', $plan['time']));
-        $at = fn (Carbon $day) => $day->copy()->setTime($hour, $minute);
 
-        $candidate = match ($plan['frequency']) {
-            'weekly' => $at($now->copy()->subDays(($now->dayOfWeek - $plan['weekday'] + 7) % 7)),
-            'monthly' => $at($now->copy()->setDay($plan['day'])),
-            'yearly' => $at($now->copy()->setDate($now->year, 1, 1)),
-            default => $at($now),
-        };
-        if ($candidate->greaterThan($now)) {
-            $candidate = match ($plan['frequency']) {
-                'weekly' => $candidate->subWeek(),
-                'monthly' => $candidate->subMonthNoOverflow(),
-                'yearly' => $candidate->subYear(),
-                default => $candidate->subDay(),
-            };
-        }
-
-        return $candidate;
+        return self::at($plan, self::previousDay($plan, $now));
     }
 
     /** The first time the plan names after `now`. */
     public static function following(array $plan, ?Carbon $now = null): Carbon
     {
-        $previous = self::previous($plan, $now);
+        $now = ($now ?? now())->copy()->setTimezone(config('app.timezone', 'UTC'));
+
+        return self::at($plan, self::step($plan, self::previousDay($plan, $now), 1));
+    }
+
+    /**
+     * The date of the latest run at or before `now`. Each run is worked out from its own date,
+     * never carried across from another: a time a daylight-saving change skips runs as late
+     * as the clock went forward (02:30 at 03:30) that day only, and a time it repeats runs
+     * the first time round.
+     */
+    private static function previousDay(array $plan, Carbon $now): Carbon
+    {
+        $today = $now->copy()->startOfDay();
+        $day = match ($plan['frequency']) {
+            'weekly' => $today->subDays(($now->dayOfWeek - $plan['weekday'] + 7) % 7),
+            'monthly' => $today->setDay($plan['day']),
+            'yearly' => $today->setDate($now->year, 1, 1),
+            default => $today,
+        };
+
+        return self::at($plan, $day)->greaterThan($now) ? self::step($plan, $day, -1) : $day;
+    }
+
+    private static function step(array $plan, Carbon $day, int $by): Carbon
+    {
+        $day = $day->copy();
 
         return match ($plan['frequency']) {
-            'weekly' => $previous->addWeek(),
-            'monthly' => $previous->addMonthNoOverflow(),
-            'yearly' => $previous->addYear(),
-            default => $previous->addDay(),
+            'weekly' => $day->addWeeks($by),
+            'monthly' => $day->addMonthsNoOverflow($by),
+            'yearly' => $day->addYears($by),
+            default => $day->addDays($by),
         };
+    }
+
+    private static function at(array $plan, Carbon $day): Carbon
+    {
+        [$hour, $minute] = array_map('intval', explode(':', $plan['time']));
+
+        return $day->copy()->setTime($hour, $minute);
     }
 
     /** Whether the scheduler should make one now. */
